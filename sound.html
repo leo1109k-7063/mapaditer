@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ab6 + Bb6 동시 전자음 플레이어</title>
+  <title>동시 전자음 시퀀서 & MP3 추출기</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -19,7 +20,7 @@
     }
     .card {
       width: 100%;
-      max-width: 480px;
+      max-width: 520px;
       background: #1e293b;
       border: 1px solid #334155;
       border-radius: 16px;
@@ -32,7 +33,7 @@
     }
     .desc {
       margin: 0 0 20px;
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       color: #94a3b8;
       line-height: 1.5;
     }
@@ -48,7 +49,7 @@
       border-radius: 8px;
       padding: 10px 4px;
       text-align: center;
-      font-size: 0.78rem;
+      font-size: 0.75rem;
       transition: all 0.15s ease;
     }
     .step.active {
@@ -60,7 +61,7 @@
     }
     .step span {
       display: block;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       opacity: 0.85;
       margin-top: 3px;
     }
@@ -74,17 +75,18 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       font-size: 0.9rem;
     }
-    .toggles {
+    .note-group {
       display: flex;
-      gap: 16px;
+      align-items: center;
+      gap: 8px;
     }
-    .toggles label {
+    .note-group label {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
       cursor: pointer;
     }
     select, input[type="range"], input[type="checkbox"] {
@@ -95,18 +97,19 @@
       color: #f8fafc;
       border: 1px solid #334155;
       border-radius: 8px;
-      padding: 6px 10px;
+      padding: 6px 8px;
+      font-size: 0.88rem;
     }
     .buttons {
-      display: flex;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.3fr;
       gap: 10px;
     }
     button {
-      flex: 1;
-      padding: 12px;
+      padding: 12px 10px;
       border: none;
       border-radius: 10px;
-      font-size: 1rem;
+      font-size: 0.95rem;
       font-weight: 600;
       cursor: pointer;
       transition: opacity 0.15s;
@@ -114,6 +117,7 @@
     button:hover { opacity: 0.92; }
     #playBtn { background: #38bdf8; color: #0f172a; }
     #stopBtn { background: #334155; color: #f8fafc; }
+    #exportMp3Btn { background: #22c55e; color: #052e16; }
     .status {
       margin-top: 14px;
       text-align: center;
@@ -125,22 +129,30 @@
 </head>
 <body>
   <div class="card">
-    <h1>Ab6 + Bb6 동시 전자음 시퀀서</h1>
+    <h1>동시 전자음 시퀀서 & MP3 추출</h1>
     <p class="desc">
-      매 구간 <strong>Ab6 + Bb6 동시 재생</strong> (2초 → 1초 → 1초 → 2초 → 1초 → 1초)<br />
-      각 구간 사이 공백: <strong>0.5초</strong>
+      기본값: <strong>Ab6 + Bb6 동시 재생</strong> (2초 → 1초 → 1초 → 2초 → 1초 → 1초, 공백 0.5초)
     </p>
 
     <div class="steps" id="stepsContainer"></div>
 
     <div class="controls">
       <div class="row">
-        <span>활성 음 (기본: 둘 다)</span>
-        <div class="toggles">
-          <label><input type="checkbox" id="enableAb6" checked /> Ab6</label>
-          <label><input type="checkbox" id="enableBb6" checked /> Bb6</label>
+        <span>음 1</span>
+        <div class="note-group">
+          <select id="note1Select"></select>
+          <label><input type="checkbox" id="enableNote1" checked /> 사용</label>
         </div>
       </div>
+
+      <div class="row">
+        <span>음 2</span>
+        <div class="note-group">
+          <select id="note2Select"></select>
+          <label><input type="checkbox" id="enableNote2" checked /> 사용</label>
+        </div>
+      </div>
+
       <div class="row">
         <label for="waveType">전자음 파형</label>
         <select id="waveType">
@@ -150,6 +162,7 @@
           <option value="sawtooth">Sawtooth (강한 버저음)</option>
         </select>
       </div>
+
       <div class="row">
         <label for="volume">볼륨 (<span id="volLabel">20</span>%)</label>
         <input id="volume" type="range" min="1" max="80" value="20" />
@@ -157,28 +170,40 @@
     </div>
 
     <div class="buttons">
-      <button id="playBtn">▶ 재생하기</button>
+      <button id="playBtn">▶ 재생</button>
       <button id="stopBtn">■ 정지</button>
+      <button id="exportMp3Btn">⬇ MP3 추출</button>
     </div>
 
     <div class="status" id="status">준비 완료</div>
   </div>
 
   <script>
-    const FREQS = {
-      Ab6: 1661.21879,
-      Bb6: 1864.65505,
-    };
+    // 음계 목록 생성 (C4 ~ C7, 반음 포함)
+    const NOTE_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+    const NOTE_FREQS = {};
 
-    // 각 구간 길이: 2초, 1초, 1초, 2초, 1초, 1초 (각 구간에서 선택된 음들이 동시에 재생됨)
+    for (let octave = 4; octave <= 7; octave++) {
+      NOTE_NAMES.forEach((name, idx) => {
+        const midi = (octave + 1) * 12 + idx;
+        const freq = 440 * Math.pow(2, (midi - 69) / 12);
+        NOTE_FREQS[`${name}${octave}`] = freq;
+        if (octave === 7 && name === "C") return;
+      });
+    }
+
     const DURATIONS = [2.0, 1.0, 1.0, 2.0, 1.0, 1.0];
-    const GAP = 0.5; // 각 구간 사이 공백(초)
+    const GAP = 0.5;
+    const SAMPLE_RATE = 44100;
 
     const stepsContainer = document.getElementById("stepsContainer");
+    const note1Select = document.getElementById("note1Select");
+    const note2Select = document.getElementById("note2Select");
+    const enableNote1 = document.getElementById("enableNote1");
+    const enableNote2 = document.getElementById("enableNote2");
     const playBtn = document.getElementById("playBtn");
     const stopBtn = document.getElementById("stopBtn");
-    const enableAb6 = document.getElementById("enableAb6");
-    const enableBb6 = document.getElementById("enableBb6");
+    const exportMp3Btn = document.getElementById("exportMp3Btn");
     const waveSelect = document.getElementById("waveType");
     const volumeSlider = document.getElementById("volume");
     const volLabel = document.getElementById("volLabel");
@@ -188,6 +213,39 @@
     let activeTimers = [];
     let activeOscillators = [];
 
+    // 드롭다운 채우기 (기본값: Ab6, Bb6)
+    Object.keys(NOTE_FREQS).forEach((note) => {
+      const opt1 = document.createElement("option");
+      opt1.value = note;
+      opt1.textContent = `${note} (${NOTE_FREQS[note].toFixed(1)}Hz)`;
+      if (note === "Ab6") opt1.selected = true;
+      note1Select.appendChild(opt1);
+
+      const opt2 = document.createElement("option");
+      opt2.value = note;
+      opt2.textContent = `${note} (${NOTE_FREQS[note].toFixed(1)}Hz)`;
+      if (note === "Bb6") opt2.selected = true;
+      note2Select.appendChild(opt2);
+    });
+
+    function getActiveNotes() {
+      const notes = [];
+      if (enableNote1.checked) notes.push(note1Select.value);
+      if (enableNote2.checked) notes.push(note2Select.value);
+      return notes;
+    }
+
+    function refreshStepLabels() {
+      const active = getActiveNotes();
+      const label = active.length > 0 ? active.join("+") : "선택 없음";
+      DURATIONS.forEach((duration, idx) => {
+        const el = document.getElementById(`step-${idx}`);
+        if (el) {
+          el.innerHTML = `${label}<span>${duration}초</span>`;
+        }
+      });
+    }
+
     DURATIONS.forEach((duration, idx) => {
       const div = document.createElement("div");
       div.className = "step";
@@ -196,6 +254,10 @@
       stepsContainer.appendChild(div);
     });
 
+    note1Select.addEventListener("change", refreshStepLabels);
+    note2Select.addEventListener("change", refreshStepLabels);
+    enableNote1.addEventListener("change", refreshStepLabels);
+    enableNote2.addEventListener("change", refreshStepLabels);
     volumeSlider.addEventListener("input", () => {
       volLabel.textContent = volumeSlider.value;
     });
@@ -219,7 +281,6 @@
       osc.type = waveType;
       osc.frequency.setValueAtTime(freq, startTime);
 
-      // 클릭 노이즈 방지용 짧은 페이드 인/아웃
       gain.gain.setValueAtTime(0.0001, startTime);
       gain.gain.exponentialRampToValueAtTime(gainLevel, startTime + 0.015);
       gain.gain.setValueAtTime(gainLevel, startTime + duration - 0.015);
@@ -236,12 +297,9 @@
     function playSequence() {
       clearPlayback();
 
-      const activeNotes = [];
-      if (enableAb6.checked) activeNotes.push("Ab6");
-      if (enableBb6.checked) activeNotes.push("Bb6");
-
+      const activeNotes = getActiveNotes();
       if (activeNotes.length === 0) {
-        statusEl.textContent = "Ab6 또는 Bb6 중 최소 한 음을 선택하세요.";
+        statusEl.textContent = "음 1 또는 음 2 중 최소 한 개를 '사용'으로 체크하세요.";
         return;
       }
 
@@ -253,18 +311,17 @@
       }
 
       const waveType = waveSelect.value;
-      // 두 음이 동시에 날 때 너무 커지지 않도록 음 개수에 맞춰 볼륨 배분
       const perNoteGain = (Number(volumeSlider.value) / 100) / activeNotes.length;
+      const chordLabel = activeNotes.join(" + ");
 
       let cursor = audioCtx.currentTime + 0.05;
       let elapsedMs = 50;
-      const chordLabel = activeNotes.join(" + ");
 
       statusEl.textContent = "재생 중...";
 
       DURATIONS.forEach((duration, idx) => {
         activeNotes.forEach((noteName) => {
-          scheduleTone(FREQS[noteName], cursor, duration, waveType, perNoteGain);
+          scheduleTone(NOTE_FREQS[noteName], cursor, duration, waveType, perNoteGain);
         });
 
         const startTimer = setTimeout(() => {
@@ -294,11 +351,108 @@
       activeTimers.push(finishTimer);
     }
 
+    function waveSample(waveType, phase) {
+      const p = phase - Math.floor(phase); // 0.0 ~ 1.0
+      if (waveType === "sine") return Math.sin(2 * Math.PI * p);
+      if (waveType === "triangle") return 2 * Math.abs(2 * p - 1) - 1;
+      if (waveType === "sawtooth") return 2 * p - 1;
+      return p < 0.5 ? 1.0 : -1.0; // square
+    }
+
+    function synthesizePcmInt16(activeNotes, waveType, masterGain) {
+      const totalDuration =
+        DURATIONS.reduce((acc, d) => acc + d, 0) + GAP * (DURATIONS.length - 1);
+      const totalSamples = Math.floor(SAMPLE_RATE * totalDuration);
+      const pcm = new Int16Array(totalSamples);
+      const perNoteGain = masterGain / activeNotes.length;
+
+      let sampleCursor = 0;
+      const fadeSamples = Math.floor(SAMPLE_RATE * 0.015);
+
+      DURATIONS.forEach((duration, idx) => {
+        const segSamples = Math.floor(SAMPLE_RATE * duration);
+
+        for (let i = 0; i < segSamples; i++) {
+          const t = i / SAMPLE_RATE;
+          let env = 1.0;
+          if (i < fadeSamples) env = i / fadeSamples;
+          else if (i > segSamples - fadeSamples) env = (segSamples - i) / fadeSamples;
+
+          let mixed = 0;
+          activeNotes.forEach((noteName) => {
+            const freq = NOTE_FREQS[noteName];
+            mixed += waveSample(waveType, freq * t) * perNoteGain * env;
+          });
+
+          const clamped = Math.max(-1, Math.min(1, mixed));
+          pcm[sampleCursor + i] = Math.floor(clamped * 32767);
+        }
+
+        sampleCursor += segSamples;
+
+        if (idx < DURATIONS.length - 1) {
+          sampleCursor += Math.floor(SAMPLE_RATE * GAP);
+        }
+      });
+
+      return pcm;
+    }
+
+    function exportMp3() {
+      const activeNotes = getActiveNotes();
+      if (activeNotes.length === 0) {
+        statusEl.textContent = "MP3로 추출할 음을 최소 한 개 선택하세요.";
+        return;
+      }
+      if (typeof lamejs === "undefined") {
+        statusEl.textContent = "MP3 인코더(lamejs) 로딩에 실패했습니다. 네트워크를 확인하세요.";
+        return;
+      }
+
+      statusEl.textContent = "MP3 인코딩 중...";
+
+      const waveType = waveSelect.value;
+      const masterGain = Number(volumeSlider.value) / 100;
+      const pcmSamples = synthesizePcmInt16(activeNotes, waveType, masterGain);
+
+      const mp3Encoder = new lamejs.Mp3Encoder(1, SAMPLE_RATE, 128);
+      const mp3Data = [];
+      const blockSize = 1152;
+
+      for (let i = 0; i < pcmSamples.length; i += blockSize) {
+        const chunk = pcmSamples.subarray(i, i + blockSize);
+        const encoded = mp3Encoder.encodeBuffer(chunk);
+        if (encoded.length > 0) {
+          mp3Data.push(new Uint8Array(encoded));
+        }
+      }
+
+      const flushed = mp3Encoder.flush();
+      if (flushed.length > 0) {
+        mp3Data.push(new Uint8Array(flushed));
+      }
+
+      const blob = new Blob(mp3Data, { type: "audio/mpeg" });
+      const url = URL.createObjectURL(blob);
+      const fileName = `${activeNotes.join("_")}_2_1_1_2_1_1.mp3`;
+
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      statusEl.textContent = `추출 완료: ${fileName}`;
+    }
+
     playBtn.addEventListener("click", playSequence);
     stopBtn.addEventListener("click", () => {
       clearPlayback();
       statusEl.textContent = "정지됨";
     });
+    exportMp3Btn.addEventListener("click", exportMp3);
   </script>
 </body>
 </html>
