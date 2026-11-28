@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ab6 & Bb6 전자음 플레이어</title>
+  <title>Ab6 + Bb6 동시 전자음 플레이어</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -48,7 +48,7 @@
       border-radius: 8px;
       padding: 10px 4px;
       text-align: center;
-      font-size: 0.82rem;
+      font-size: 0.78rem;
       transition: all 0.15s ease;
     }
     .step.active {
@@ -77,7 +77,17 @@
       gap: 12px;
       font-size: 0.9rem;
     }
-    select, input[type="range"] {
+    .toggles {
+      display: flex;
+      gap: 16px;
+    }
+    .toggles label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    select, input[type="range"], input[type="checkbox"] {
       accent-color: #38bdf8;
     }
     select {
@@ -115,15 +125,22 @@
 </head>
 <body>
   <div class="card">
-    <h1>Ab6 / Bb6 전자음 시퀀서</h1>
+    <h1>Ab6 + Bb6 동시 전자음 시퀀서</h1>
     <p class="desc">
-      패턴: <strong>2초 → 1초 → 1초 → 2초 → 1초 → 1초</strong><br />
-      각 음 사이 공백: <strong>0.5초</strong>
+      매 구간 <strong>Ab6 + Bb6 동시 재생</strong> (2초 → 1초 → 1초 → 2초 → 1초 → 1초)<br />
+      각 구간 사이 공백: <strong>0.5초</strong>
     </p>
 
     <div class="steps" id="stepsContainer"></div>
 
     <div class="controls">
+      <div class="row">
+        <span>활성 음 (기본: 둘 다)</span>
+        <div class="toggles">
+          <label><input type="checkbox" id="enableAb6" checked /> Ab6</label>
+          <label><input type="checkbox" id="enableBb6" checked /> Bb6</label>
+        </div>
+      </div>
       <div class="row">
         <label for="waveType">전자음 파형</label>
         <select id="waveType">
@@ -134,8 +151,8 @@
         </select>
       </div>
       <div class="row">
-        <label for="volume">볼륨 (<span id="volLabel">25</span>%)</label>
-        <input id="volume" type="range" min="1" max="80" value="25" />
+        <label for="volume">볼륨 (<span id="volLabel">20</span>%)</label>
+        <input id="volume" type="range" min="1" max="80" value="20" />
       </div>
     </div>
 
@@ -148,25 +165,20 @@
   </div>
 
   <script>
-    const NOTES = {
+    const FREQS = {
       Ab6: 1661.21879,
       Bb6: 1864.65505,
     };
 
-    // 2초, 1초, 1초, 2초, 1초, 1초 시퀀스
-    const SEQUENCE = [
-      { note: "Ab6", duration: 2.0 },
-      { note: "Bb6", duration: 1.0 },
-      { note: "Ab6", duration: 1.0 },
-      { note: "Bb6", duration: 2.0 },
-      { note: "Ab6", duration: 1.0 },
-      { note: "Bb6", duration: 1.0 },
-    ];
-    const GAP = 0.5; // 각 음 사이 공백(초)
+    // 각 구간 길이: 2초, 1초, 1초, 2초, 1초, 1초 (각 구간에서 선택된 음들이 동시에 재생됨)
+    const DURATIONS = [2.0, 1.0, 1.0, 2.0, 1.0, 1.0];
+    const GAP = 0.5; // 각 구간 사이 공백(초)
 
     const stepsContainer = document.getElementById("stepsContainer");
     const playBtn = document.getElementById("playBtn");
     const stopBtn = document.getElementById("stopBtn");
+    const enableAb6 = document.getElementById("enableAb6");
+    const enableBb6 = document.getElementById("enableBb6");
     const waveSelect = document.getElementById("waveType");
     const volumeSlider = document.getElementById("volume");
     const volLabel = document.getElementById("volLabel");
@@ -176,12 +188,11 @@
     let activeTimers = [];
     let activeOscillators = [];
 
-    // 화면에 6단계 카드 표시
-    SEQUENCE.forEach((item, idx) => {
+    DURATIONS.forEach((duration, idx) => {
       const div = document.createElement("div");
       div.className = "step";
       div.id = `step-${idx}`;
-      div.innerHTML = `${item.note}<span>${item.duration}초</span>`;
+      div.innerHTML = `Ab6+Bb6<span>${duration}초</span>`;
       stepsContainer.appendChild(div);
     });
 
@@ -201,8 +212,38 @@
       document.querySelectorAll(".step").forEach((el) => el.classList.remove("active"));
     }
 
+    function scheduleTone(freq, startTime, duration, waveType, gainLevel) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.type = waveType;
+      osc.frequency.setValueAtTime(freq, startTime);
+
+      // 클릭 노이즈 방지용 짧은 페이드 인/아웃
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.exponentialRampToValueAtTime(gainLevel, startTime + 0.015);
+      gain.gain.setValueAtTime(gainLevel, startTime + duration - 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.start(startTime);
+      osc.stop(startTime + duration);
+      activeOscillators.push(osc);
+    }
+
     function playSequence() {
       clearPlayback();
+
+      const activeNotes = [];
+      if (enableAb6.checked) activeNotes.push("Ab6");
+      if (enableBb6.checked) activeNotes.push("Bb6");
+
+      if (activeNotes.length === 0) {
+        statusEl.textContent = "Ab6 또는 Bb6 중 최소 한 음을 선택하세요.";
+        return;
+      }
 
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -212,51 +253,39 @@
       }
 
       const waveType = waveSelect.value;
-      const gainLevel = Number(volumeSlider.value) / 100;
+      // 두 음이 동시에 날 때 너무 커지지 않도록 음 개수에 맞춰 볼륨 배분
+      const perNoteGain = (Number(volumeSlider.value) / 100) / activeNotes.length;
+
       let cursor = audioCtx.currentTime + 0.05;
       let elapsedMs = 50;
+      const chordLabel = activeNotes.join(" + ");
 
       statusEl.textContent = "재생 중...";
 
-      SEQUENCE.forEach((item, idx) => {
-        const freq = NOTES[item.note];
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+      DURATIONS.forEach((duration, idx) => {
+        activeNotes.forEach((noteName) => {
+          scheduleTone(FREQS[noteName], cursor, duration, waveType, perNoteGain);
+        });
 
-        osc.type = waveType;
-        osc.frequency.setValueAtTime(freq, cursor);
-
-        // 틱 소리 방지를 위한 짧은 페이드 인/아웃
-        gain.gain.setValueAtTime(0.0001, cursor);
-        gain.gain.exponentialRampToValueAtTime(gainLevel, cursor + 0.015);
-        gain.gain.setValueAtTime(gainLevel, cursor + item.duration - 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, cursor + item.duration);
-
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-
-        osc.start(cursor);
-        osc.stop(cursor + item.duration);
-        activeOscillators.push(osc);
-
-        // UI 하이라이트 타이머
         const startTimer = setTimeout(() => {
           document.querySelectorAll(".step").forEach((el) => el.classList.remove("active"));
-          document.getElementById(`step-${idx}`).classList.add("active");
-          statusEl.textContent = `${idx + 1}번 음 재생 중: ${item.note} (${item.duration}초)`;
+          const stepEl = document.getElementById(`step-${idx}`);
+          stepEl.innerHTML = `${chordLabel}<span>${duration}초</span>`;
+          stepEl.classList.add("active");
+          statusEl.textContent = `${idx + 1}번 구간 (${duration}초): ${chordLabel}`;
         }, elapsedMs);
 
         const endTimer = setTimeout(() => {
           document.getElementById(`step-${idx}`).classList.remove("active");
-          if (idx < SEQUENCE.length - 1) {
+          if (idx < DURATIONS.length - 1) {
             statusEl.textContent = "공백 (0.5초)...";
           }
-        }, elapsedMs + item.duration * 1000);
+        }, elapsedMs + duration * 1000);
 
         activeTimers.push(startTimer, endTimer);
 
-        cursor += item.duration + GAP;
-        elapsedMs += (item.duration + GAP) * 1000;
+        cursor += duration + GAP;
+        elapsedMs += (duration + GAP) * 1000;
       });
 
       const finishTimer = setTimeout(() => {
