@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ab6 & Bb6 전자음 플레이어</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.4rem;
+    }
+    .desc {
+      margin: 0 0 20px;
+      font-size: 0.92rem;
+      color: #94a3b8;
+      line-height: 1.5;
+    }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+      margin-bottom: 20px;
+    }
+    .step {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 4px;
+      text-align: center;
+      font-size: 0.82rem;
+      transition: all 0.15s ease;
+    }
+    .step.active {
+      background: #38bdf8;
+      color: #0f172a;
+      border-color: #7dd3fc;
+      font-weight: 700;
+      transform: translateY(-2px);
+    }
+    .step span {
+      display: block;
+      font-size: 0.72rem;
+      opacity: 0.85;
+      margin-top: 3px;
+    }
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.9rem;
+    }
+    select, input[type="range"] {
+      accent-color: #38bdf8;
+    }
+    select {
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 6px 10px;
+    }
+    .buttons {
+      display: flex;
+      gap: 10px;
+    }
+    button {
+      flex: 1;
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.92; }
+    #playBtn { background: #38bdf8; color: #0f172a; }
+    #stopBtn { background: #334155; color: #f8fafc; }
+    .status {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 0.88rem;
+      color: #7dd3fc;
+      min-height: 1.2em;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Ab6 / Bb6 전자음 시퀀서</h1>
+    <p class="desc">
+      패턴: <strong>2초 → 1초 → 1초 → 2초 → 1초 → 1초</strong><br />
+      각 음 사이 공백: <strong>0.5초</strong>
+    </p>
+
+    <div class="steps" id="stepsContainer"></div>
+
+    <div class="controls">
+      <div class="row">
+        <label for="waveType">전자음 파형</label>
+        <select id="waveType">
+          <option value="square" selected>Square (8비트 전자음)</option>
+          <option value="triangle">Triangle (부드러운 전자음)</option>
+          <option value="sine">Sine (순수 톤)</option>
+          <option value="sawtooth">Sawtooth (강한 버저음)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="volume">볼륨 (<span id="volLabel">25</span>%)</label>
+        <input id="volume" type="range" min="1" max="80" value="25" />
+      </div>
+    </div>
+
+    <div class="buttons">
+      <button id="playBtn">▶ 재생하기</button>
+      <button id="stopBtn">■ 정지</button>
+    </div>
+
+    <div class="status" id="status">준비 완료</div>
+  </div>
+
+  <script>
+    const NOTES = {
+      Ab6: 1661.21879,
+      Bb6: 1864.65505,
+    };
+
+    // 2초, 1초, 1초, 2초, 1초, 1초 시퀀스
+    const SEQUENCE = [
+      { note: "Ab6", duration: 2.0 },
+      { note: "Bb6", duration: 1.0 },
+      { note: "Ab6", duration: 1.0 },
+      { note: "Bb6", duration: 2.0 },
+      { note: "Ab6", duration: 1.0 },
+      { note: "Bb6", duration: 1.0 },
+    ];
+    const GAP = 0.5; // 각 음 사이 공백(초)
+
+    const stepsContainer = document.getElementById("stepsContainer");
+    const playBtn = document.getElementById("playBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const waveSelect = document.getElementById("waveType");
+    const volumeSlider = document.getElementById("volume");
+    const volLabel = document.getElementById("volLabel");
+    const statusEl = document.getElementById("status");
+
+    let audioCtx = null;
+    let activeTimers = [];
+    let activeOscillators = [];
+
+    // 화면에 6단계 카드 표시
+    SEQUENCE.forEach((item, idx) => {
+      const div = document.createElement("div");
+      div.className = "step";
+      div.id = `step-${idx}`;
+      div.innerHTML = `${item.note}<span>${item.duration}초</span>`;
+      stepsContainer.appendChild(div);
+    });
+
+    volumeSlider.addEventListener("input", () => {
+      volLabel.textContent = volumeSlider.value;
+    });
+
+    function clearPlayback() {
+      activeTimers.forEach((id) => clearTimeout(id));
+      activeTimers = [];
+
+      activeOscillators.forEach((osc) => {
+        try { osc.stop(); } catch (_) {}
+      });
+      activeOscillators = [];
+
+      document.querySelectorAll(".step").forEach((el) => el.classList.remove("active"));
+    }
+
+    function playSequence() {
+      clearPlayback();
+
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+
+      const waveType = waveSelect.value;
+      const gainLevel = Number(volumeSlider.value) / 100;
+      let cursor = audioCtx.currentTime + 0.05;
+      let elapsedMs = 50;
+
+      statusEl.textContent = "재생 중...";
+
+      SEQUENCE.forEach((item, idx) => {
+        const freq = NOTES[item.note];
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = waveType;
+        osc.frequency.setValueAtTime(freq, cursor);
+
+        // 틱 소리 방지를 위한 짧은 페이드 인/아웃
+        gain.gain.setValueAtTime(0.0001, cursor);
+        gain.gain.exponentialRampToValueAtTime(gainLevel, cursor + 0.015);
+        gain.gain.setValueAtTime(gainLevel, cursor + item.duration - 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, cursor + item.duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(cursor);
+        osc.stop(cursor + item.duration);
+        activeOscillators.push(osc);
+
+        // UI 하이라이트 타이머
+        const startTimer = setTimeout(() => {
+          document.querySelectorAll(".step").forEach((el) => el.classList.remove("active"));
+          document.getElementById(`step-${idx}`).classList.add("active");
+          statusEl.textContent = `${idx + 1}번 음 재생 중: ${item.note} (${item.duration}초)`;
+        }, elapsedMs);
+
+        const endTimer = setTimeout(() => {
+          document.getElementById(`step-${idx}`).classList.remove("active");
+          if (idx < SEQUENCE.length - 1) {
+            statusEl.textContent = "공백 (0.5초)...";
+          }
+        }, elapsedMs + item.duration * 1000);
+
+        activeTimers.push(startTimer, endTimer);
+
+        cursor += item.duration + GAP;
+        elapsedMs += (item.duration + GAP) * 1000;
+      });
+
+      const finishTimer = setTimeout(() => {
+        statusEl.textContent = "재생 완료";
+      }, elapsedMs - GAP * 1000);
+      activeTimers.push(finishTimer);
+    }
+
+    playBtn.addEventListener("click", playSequence);
+    stopBtn.addEventListener("click", () => {
+      clearPlayback();
+      statusEl.textContent = "정지됨";
+    });
+  </script>
+</body>
+</html>
