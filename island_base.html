@@ -30,10 +30,10 @@ const TERRAIN = {
   2:{name:'강',color:'#00BCD4',pass:true,swim:true}, 3:{name:'산',color:'#1B5E20',pass:false},
   4:{name:'기타(흰색)',color:'#FFFFFF',pass:true}, 5:{name:'항구',color:'#BDBDBD',pass:true},
   6:{name:'공항',color:'#424242',pass:true},
-  8:{name:'도로',color:'#FFFF00',pass:true,road:true},
-  51:{name:'부두',color:'#795548',pass:true},
-  81:{name:'교량(강 위 도로)',color:'#B8860B',pass:true,road:true,water:true},
-  82:{name:'터널(산 위 도로)',color:'#FFA500',pass:true,road:true,tunnel:true}
+  8:{name:'도로',color:'#FFFF00',pass:true,road:true,structure:true},
+  51:{name:'부두',color:'#795548',pass:true,structure:true},
+  81:{name:'교량(강 위 도로)',color:'#B8860B',pass:true,road:true,water:true,structure:true},
+  82:{name:'터널(산 위 도로)',color:'#FFA500',pass:true,road:true,tunnel:true,structure:true}
 };
 const $=id=>document.getElementById(id), clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const canvas=$('world'), ctx=canvas.getContext('2d',{alpha:false});
@@ -62,7 +62,7 @@ function parseMap(text,name){
  return {width,height,data:Uint8Array.from(data),colors,name};
 }
 function tileAt(x,y){let tx=Math.floor(x/CONFIG.TILE),ty=Math.floor(y/CONFIG.TILE);return tx<0||ty<0||tx>=map.width||ty>=map.height?-1:map.data[ty*map.width+tx]}
-function passable(x,y){const r=CONFIG.FOOT_RADIUS;return [[0,0],[-r,-r],[r,-r],[-r,r],[r,r]].every(([dx,dy])=>TERRAIN[tileAt(x+dx,y+dy)]?.pass===true)}
+function passable(x,y){const t=tileAt(x,y),info=TERRAIN[t];if(!info||!info.pass)return false;if(info.structure)return true;const r=CONFIG.FOOT_RADIUS;return [[0,0],[-r,-r],[r,-r],[-r,r],[r,r]].every(([dx,dy])=>TERRAIN[tileAt(x+dx,y+dy)]?.pass===true)}
 function chooseSpawn(){ // 중앙 근처에서 강이 보이는 땅을 우선, 없으면 중앙에 가까운 땅.
  let best=-1,bestScore=Infinity,fallback=-1,fs=Infinity;const w=map.width,h=map.height,d=map.data;
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,t=d[i];if(!TERRAIN[t].pass||TERRAIN[t].swim)continue;const dist=(x-w*.5)**2+(y-h*.5)**2;if(dist<fs){fs=dist;fallback=i}let near=false;for(const [dx,dy] of [[0,-3],[0,3],[-3,0],[3,0]]){let xx=x+dx,yy=y+dy;if(xx>=0&&xx<w&&yy>=0&&yy<h&&d[yy*w+xx]===2){near=true;break}}if(near&&dist<bestScore){bestScore=dist;best=i}}

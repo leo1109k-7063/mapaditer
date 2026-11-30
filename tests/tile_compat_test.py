@@ -122,6 +122,22 @@ def test_engine():
       return {road: probe(0,0), pier: probe(1,0), bridge: probe(2,0), tunnel: probe(3,0),
               city: probe(4,0), airport: probe(5,0), port: probe(6,0), mountain: probe(7,0), sea: probe(9,0)};
     })()""")
+    # 1칸 폭 도로/터널/부두도 걸어서 지나갈 수 있어야 한다(주변 산·바다에 막히지 않음)
+    narrow = page.get("""(() => {
+        const g = new Uint8Array(250000);
+        // (20,20)=도로, (21,20)=터널(주변 산), (22,20)=부두(주변 바다), (23,20)=바다
+        g[20*500+20] = 8;
+        for (let y = 19; y <= 21; y++) for (let x = 20; x <= 22; x++) g[y*500+x] = 3;
+        g[20*500+21] = 82;
+        for (let y = 19; y <= 21; y++) for (let x = 21; x <= 23; x++) if (!(y===20&&x===21)) g[y*500+x] = 1;
+        g[20*500+22] = 51;
+        installMap({width:500, height:500, data:g, colors:{}, name:'narrow.html'});
+        return {tunnel: passable(21*32+16, 20*32+16), pier: passable(22*32+16, 20*32+16),
+                sea: passable(23*32+16, 20*32+16), mountain: passable(20*32+16, 21*32+16)};
+    })()""")
+    check("1칸 폭 터널·부두도 통행 가능", narrow["tunnel"] and narrow["pier"], str(narrow))
+    check("바다·산은 1칸 폭에서도 막힘", not narrow["sea"] and not narrow["mountain"], str(narrow))
+
     check("도로·부두·교량·터널·시설 위에서 이동 가능",
           all(tile_pass[k] for k in ("road", "pier", "bridge", "tunnel", "city", "airport", "port")), str(tile_pass))
     check("산·바다는 여전히 막힘", not tile_pass["mountain"] and not tile_pass["sea"], str(tile_pass))
