@@ -211,6 +211,18 @@
         <button class="tool-btn" id="btnMountain" onclick="setBrush('mountain')">
             <span class="color-dot" style="background:#1B5E20;"></span> 산
         </button>
+        <button class="tool-btn" id="btnRoad" onclick="setBrush('road')">
+            <span class="color-dot" style="background:#FFFF00;"></span> 도로 (8)
+        </button>
+        <button class="tool-btn" id="btnPier" onclick="setBrush('pier')">
+            <span class="color-dot" style="background:#795548;"></span> 부두 (51)
+        </button>
+        <button class="tool-btn" id="btnBridge" onclick="setBrush('bridge')">
+            <span class="color-dot" style="background:#B8860B;"></span> 교량 (81)
+        </button>
+        <button class="tool-btn" id="btnTunnel" onclick="setBrush('tunnel')">
+            <span class="color-dot" style="background:#FFA500;"></span> 터널 (82)
+        </button>
         <button class="tool-btn" id="btnFill" onclick="setBrush('fill')" style="background:#8E24AA; color:#fff; font-weight:bold;">
             🪣 영역 채우기
         </button>
@@ -240,6 +252,7 @@
         <span id="opacityVal" style="font-size:11px; width:30px;">85%</span>
         
         <button class="tool-btn" onclick="resetView()">🔎 Zoom Reset</button>
+        <button class="tool-btn" onclick="validateTiles(true)" style="background:#2E7D32; color:#fff; font-weight:bold;">✅ 타일 검증</button>
     </div>
 
     <div id="workspace">
@@ -264,6 +277,10 @@
                 <option value="river">강</option>
                 <option value="sea">바다</option>
                 <option value="mountain">산지</option>
+                <option value="road">도로 (8)</option>
+                <option value="pier">부두 (51)</option>
+                <option value="bridge">교량 (81)</option>
+                <option value="tunnel">터널 (82)</option>
                 <option value="port">항구</option>
                 <option value="airport">공항</option>
             </select>
@@ -294,6 +311,25 @@
         const GRID_SIZE = 500;
         let gridData = new Uint8Array(GRID_SIZE * GRID_SIZE); 
         let currentMode = 'general';
+
+        // ── 타일 정의: newmap 2.0(map_auto/build.py COLORS)과 같은 코드/색 ──
+        // 8 도로, 51 부두, 81 강 횡단 도로(교량), 82 산 터널 도로. 4·5·6은 시설 스탬프.
+        const TILES = {
+            0:  {name:'육지', color:'#4CAF50', facility:false},
+            1:  {name:'바다', color:'#1A237E', facility:false},
+            2:  {name:'강', color:'#00BCD4', facility:false},
+            3:  {name:'산', color:'#1B5E20', facility:false},
+            4:  {name:'시청', color:'#FFFFFF', facility:true},
+            5:  {name:'항구', color:'#BDBDBD', facility:true},
+            6:  {name:'공항', color:'#424242', facility:true},
+            8:  {name:'도로', color:'#FFFF00', facility:false},
+            51: {name:'부두', color:'#795548', facility:false},
+            81: {name:'교량(강 위 도로)', color:'#B8860B', facility:false},
+            82: {name:'터널(산 위 도로)', color:'#FFA500', facility:false}
+        };
+        const BRUSH_TILE = { sea:1, river:2, land:0, mountain:3, road:8, pier:51, bridge:81, tunnel:82, city:4, port:5, airport:6 };
+        const isFacility = t => !!(TILES[t] && TILES[t].facility);
+        const colorMapFromTiles = () => { const m = {}; for (const k in TILES) m[k] = TILES[k].color; return m; };
 
         const bgCanvas = document.getElementById('bgCanvas');
         const bgCtx = bgCanvas.getContext('2d');
@@ -353,7 +389,7 @@
             document.querySelectorAll('.tool-btn').forEach(b => {
                 if(!b.innerText.includes('업로드') && !b.innerText.includes('방향')) b.classList.remove('active');
             });
-            const btnMap = { sea: 'btnSea', river: 'btnRiver', land: 'btnLand', mountain: 'btnMountain', fill: 'btnFill', city: 'btnCity', port: 'btnPort', airport: 'btnAirport' };
+            const btnMap = { sea: 'btnSea', river: 'btnRiver', land: 'btnLand', mountain: 'btnMountain', road: 'btnRoad', pier: 'btnPier', bridge: 'btnBridge', tunnel: 'btnTunnel', fill: 'btnFill', city: 'btnCity', port: 'btnPort', airport: 'btnAirport' };
             if(btnMap[tool]) document.getElementById(btnMap[tool]).classList.add('active');
             redrawGrid();
         }
@@ -376,7 +412,7 @@
 
         function findFacilityBounds(startX, startY) {
             let targetType = gridData[startY * GRID_SIZE + startX];
-            if (targetType < 4) return null;
+            if (!isFacility(targetType)) return null;
 
             let minX = startX, maxX = startX;
             let minY = startY, maxY = startY;
@@ -417,9 +453,14 @@
                 if (matchGrid && matchGrid[1]) {
                     const parsedArray = matchGrid[1].split(',').map(num => parseInt(num.trim(), 10));
                     if (parsedArray.length === GRID_SIZE * GRID_SIZE) {
+                        const check = validateTileValues(parsedArray);
+                        if (check.unknown.length) {
+                            alert(`지원하지 않는 타일 번호가 있습니다: ${check.unknown.join(', ')}\n지원 타일: ${Object.keys(TILES).join(', ')}`);
+                            return;
+                        }
                         gridData = new Uint8Array(parsedArray);
                         redrawGrid();
-                        alert("맵 파일이 성공적으로 로드되었습니다!");
+                        alert("맵 파일이 성공적으로 로드되었습니다!\n" + check.summary);
                     } else {
                         alert("데이터 크기가 일치하지 않습니다.");
                     }
@@ -447,7 +488,7 @@
                         for (let x = 0; x < 500; x++) {
                             let idx = (y * 500 + x) * 4;
                             let currentVal = gridData[y * 500 + x];
-                            if (currentVal >= 4) continue;
+                            if (isFacility(currentVal)) continue;
 
                             let r = imgData[idx], g = imgData[idx+1], b = imgData[idx+2];
 
@@ -625,9 +666,8 @@
                 return;
             }
 
-            if (['sea', 'river', 'land', 'mountain'].includes(currentTool)) {
-                let valMap = { sea: 1, river: 2, land: 0, mountain: 3 };
-                let fillVal = valMap[currentTool];
+            if (BRUSH_TILE[currentTool] !== undefined) {
+                let fillVal = BRUSH_TILE[currentTool];
 
                 if (fillVal === 0) {
                     let bounds = findFacilityBounds(gx, gy);
@@ -650,7 +690,7 @@
                                 if (dx*dx + dy*dy <= brushRadius*brushRadius) {
                                     let px = pt.x + dx, py = pt.y + dy;
                                     if (px >= 0 && px < 500 && py >= 0 && py < 500) {
-                                        if (gridData[py * 500 + px] < 4) {
+                                        if (!isFacility(gridData[py * 500 + px])) {
                                             gridData[py * 500 + px] = fillVal;
                                         }
                                     }
@@ -735,15 +775,9 @@
             if (!activeRegionPixels) return;
             let targetType = document.getElementById('fillTargetSelect').value;
 
-            let newValMap = 1;
-            if (brushBeforeFill === 'sea') newValMap = 1;
-            else if (brushBeforeFill === 'river') newValMap = 2;
-            else if (brushBeforeFill === 'land') newValMap = 0;
-            else if (brushBeforeFill === 'mountain') newValMap = 3;
-            else if (brushBeforeFill === 'airport') newValMap = 6;
-            else if (brushBeforeFill === 'port') newValMap = 5;
+            let newValMap = BRUSH_TILE[brushBeforeFill] !== undefined ? BRUSH_TILE[brushBeforeFill] : 1;
 
-            let typeMapCode = { land: 0, sea: 1, river: 2, mountain: 3, port: 5, airport: 6 };
+            let typeMapCode = { land: 0, sea: 1, river: 2, mountain: 3, city: 4, port: 5, airport: 6, road: 8, pier: 51, bridge: 81, tunnel: 82 };
 
             for (let idx of activeRegionPixels) {
                 let currentVal = gridData[idx];
@@ -766,13 +800,36 @@
             alert("선택한 구역이 성공적으로 변경되었습니다!");
         }
 
+        // ── 타일 검증: 지원하지 않는 코드와 타일별 개수를 찾음 ──────────
+        function validateTileValues(arr) {
+            const counts = {};
+            const unknown = new Set();
+            for (let i = 0; i < arr.length; i++) {
+                const t = arr[i];
+                if (TILES[t]) counts[t] = (counts[t] || 0) + 1;
+                else unknown.add(t);
+            }
+            const parts = Object.keys(TILES).filter(k => counts[k]).map(k => `${TILES[k].name}(${k}) ${counts[k].toLocaleString()}`);
+            return { unknown: Array.from(unknown).sort((a, b) => a - b), counts, summary: parts.join(' · ') };
+        }
+
+        function validateTiles(verbose) {
+            const check = validateTileValues(gridData);
+            if (check.unknown.length) {
+                alert(`지원하지 않는 타일 번호: ${check.unknown.join(', ')}\n지원 타일: ${Object.keys(TILES).join(', ')}`);
+                return check;
+            }
+            if (verbose) alert(`타일 검증 통과 (지원 타일만 사용)\n${check.summary}`);
+            return check;
+        }
+
         function fillStamp(startX, startY, w, h, typeVal) {
             for (let dy = 0; dy < h; dy++) {
                 for (let dx = 0; dx < w; dx++) {
                     let px = startX + dx, py = startY + dy;
                     if (px < 500 && py < 500) {
                         let existing = gridData[py * GRID_SIZE + px];
-                        if (existing >= 4) {
+                        if (isFacility(existing)) {
                             let bounds = findFacilityBounds(px, py);
                             if (bounds) {
                                 let yMin = bounds.minY, yMax = bounds.maxY;
@@ -802,14 +859,7 @@
         function redrawGrid() {
             gridCtx.clearRect(0, 0, 500, 500);
 
-            const colorMap = {
-                1: '#1A237E', 
-                2: '#00BCD4', 
-                3: '#1B5E20', 
-                4: '#FFFFFF', 
-                5: '#BDBDBD', 
-                6: '#424242'  
-            };
+            const colorMap = colorMapFromTiles();
 
             const regionColors = ['#7b1fa2', '#512da8', '#303f9f', '#00796b', '#c2185b', '#e65100'];
 
@@ -888,7 +938,11 @@
                 3: '#1B5E20', 
                 4: '#FFFFFF', 
                 5: '#BDBDBD', 
-                6: '#424242'  
+                6: '#424242',
+                8: '#FFFF00',
+                51: '#795548',
+                81: '#B8860B',
+                82: '#FFA500'
             };
 
             for (let y = 0; y < 500; y++) {

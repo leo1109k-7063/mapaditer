@@ -92,6 +92,9 @@
             <button onclick="openExportModal()" class="w-11 h-11 bg-cyan-600/90 backdrop-blur border border-cyan-400/50 rounded-full flex items-center justify-center text-lg shadow-lg active:scale-95 transition-transform text-white" title="내보내기">
                 💾
             </button>
+            <button onclick="validateTiles(true)" class="w-11 h-11 bg-green-700/90 backdrop-blur border border-green-400/50 rounded-full flex items-center justify-center text-lg shadow-lg active:scale-95 transition-transform text-white" title="타일 검증">
+                ✅
+            </button>
         </div>
 
         <!-- Google Maps Preset Toolbar (Google Mode Only) -->
@@ -161,6 +164,29 @@
                 </div>
             </div>
 
+            <!-- Road & Pier Tiles (newmap 2.0) -->
+            <div>
+                <p class="text-[11px] text-gray-400 font-bold mb-2">도로·부두 타일 (newmap 2.0)</p>
+                <div class="grid grid-cols-4 gap-2">
+                    <button id="btnRoad" onclick="setBrush('road')" class="tool-btn flex flex-col items-center justify-center h-12 bg-gray-800 border border-gray-700 rounded-xl text-xs font-bold">
+                        <span class="w-3.5 h-3.5 rounded-full bg-[#FFFF00] border border-white/20 mb-0.5"></span>
+                        도로 8
+                    </button>
+                    <button id="btnPier" onclick="setBrush('pier')" class="tool-btn flex flex-col items-center justify-center h-12 bg-gray-800 border border-gray-700 rounded-xl text-xs font-bold">
+                        <span class="w-3.5 h-3.5 rounded-full bg-[#795548] border border-white/20 mb-0.5"></span>
+                        부두 51
+                    </button>
+                    <button id="btnBridge" onclick="setBrush('bridge')" class="tool-btn flex flex-col items-center justify-center h-12 bg-gray-800 border border-gray-700 rounded-xl text-xs font-bold">
+                        <span class="w-3.5 h-3.5 rounded-full bg-[#B8860B] border border-white/20 mb-0.5"></span>
+                        교량 81
+                    </button>
+                    <button id="btnTunnel" onclick="setBrush('tunnel')" class="tool-btn flex flex-col items-center justify-center h-12 bg-gray-800 border border-gray-700 rounded-xl text-xs font-bold">
+                        <span class="w-3.5 h-3.5 rounded-full bg-[#FFA500] border border-white/20 mb-0.5"></span>
+                        터널 82
+                    </button>
+                </div>
+            </div>
+
             <!-- Facility Stamps -->
             <div>
                 <div class="flex items-center justify-between mb-2">
@@ -222,6 +248,10 @@
                     <option value="river">강만</option>
                     <option value="sea">바다만</option>
                     <option value="mountain">산지만</option>
+                    <option value="road">도로(8)만</option>
+                    <option value="pier">부두(51)만</option>
+                    <option value="bridge">교량(81)만</option>
+                    <option value="tunnel">터널(82)만</option>
                     <option value="port">항구만</option>
                     <option value="airport">공항만</option>
                 </select>
@@ -260,6 +290,25 @@
         const GRID_SIZE = 500;
         let gridData = new Uint8Array(GRID_SIZE * GRID_SIZE); 
         let currentMode = 'general';
+
+        // ── 타일 정의: newmap 2.0(map_auto/build.py COLORS)과 같은 코드/색 ──
+        // 8 도로, 51 부두, 81 강 횡단 도로(교량), 82 산 터널 도로. 4·5·6은 시설 스탬프.
+        const TILES = {
+            0:  {name:'육지', color:'#4CAF50', facility:false},
+            1:  {name:'바다', color:'#1A237E', facility:false},
+            2:  {name:'강', color:'#00BCD4', facility:false},
+            3:  {name:'산', color:'#1B5E20', facility:false},
+            4:  {name:'시청', color:'#FFFFFF', facility:true},
+            5:  {name:'항구', color:'#BDBDBD', facility:true},
+            6:  {name:'공항', color:'#424242', facility:true},
+            8:  {name:'도로', color:'#FFFF00', facility:false},
+            51: {name:'부두', color:'#795548', facility:false},
+            81: {name:'교량(강 위 도로)', color:'#B8860B', facility:false},
+            82: {name:'터널(산 위 도로)', color:'#FFA500', facility:false}
+        };
+        const BRUSH_TILE = { sea:1, river:2, land:0, mountain:3, road:8, pier:51, bridge:81, tunnel:82, city:4, port:5, airport:6 };
+        const isFacility = t => !!(TILES[t] && TILES[t].facility);
+        const colorMapFromTiles = () => { const m = {}; for (const k in TILES) m[k] = TILES[k].color; return m; };
 
         const bgCanvas = document.getElementById('bgCanvas');
         const bgCtx = bgCanvas.getContext('2d');
@@ -316,7 +365,8 @@
         function updateToolLabel() {
             const labels = {
                 sea: '🌊 바다', river: '🏞️ 강', land: '🌱 육지', mountain: '⛰️ 산지',
-                fill: '🪣 영역 채우기', city: '🏛️ 시청 (2×3)', port: '⚓ 항구 (5×10)', airport: '✈️ 공항 (10×50)'
+                fill: '🪣 영역 채우기', city: '🏛️ 시청 (2×3)', port: '⚓ 항구 (5×10)', airport: '✈️ 공항 (10×50)',
+                road: '🛣️ 도로 (8)', pier: '🪵 부두 (51)', bridge: '🌉 교량 (81)', tunnel: '🚇 터널 (82)'
             };
             document.getElementById('activeToolLabel').innerText = `현재 도구: ${labels[currentTool] || currentTool}`;
         }
@@ -339,7 +389,7 @@
             }
 
             document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active', 'border-cyan-500', 'border-2'));
-            const btnMap = { sea: 'btnSea', river: 'btnRiver', land: 'btnLand', mountain: 'btnMountain', fill: 'btnFill', city: 'btnCity', port: 'btnPort', airport: 'btnAirport' };
+            const btnMap = { sea: 'btnSea', river: 'btnRiver', land: 'btnLand', mountain: 'btnMountain', road: 'btnRoad', pier: 'btnPier', bridge: 'btnBridge', tunnel: 'btnTunnel', fill: 'btnFill', city: 'btnCity', port: 'btnPort', airport: 'btnAirport' };
             if (btnMap[tool]) {
                 const el = document.getElementById(btnMap[tool]);
                 el.classList.add('active', 'border-cyan-500', 'border-2');
@@ -581,9 +631,8 @@
                 return;
             }
 
-            if (['sea', 'river', 'land', 'mountain'].includes(currentTool)) {
-                let valMap = { sea: 1, river: 2, land: 0, mountain: 3 };
-                let fillVal = valMap[currentTool];
+            if (BRUSH_TILE[currentTool] !== undefined) {
+                let fillVal = BRUSH_TILE[currentTool];
 
                 let linePts = getLinePixels(x0, y0, x1, y1);
                 for (let pt of linePts) {
@@ -592,7 +641,7 @@
                             if (dx * dx + dy * dy <= brushRadius * brushRadius) {
                                 let px = pt.x + dx, py = pt.y + dy;
                                 if (px >= 0 && px < 500 && py >= 0 && py < 500) {
-                                    if (gridData[py * 500 + px] < 4) {
+                                    if (!isFacility(gridData[py * 500 + px])) {
                                         gridData[py * 500 + px] = fillVal;
                                     }
                                 }
@@ -608,6 +657,29 @@
                 fillStamp(x1, y1, isRotated ? 50 : 10, isRotated ? 10 : 50, 6);
             }
             redrawGrid();
+        }
+
+        // --- Tile validation ---
+        function validateTileValues(arr) {
+            const counts = {};
+            const unknown = new Set();
+            for (let i = 0; i < arr.length; i++) {
+                const t = arr[i];
+                if (TILES[t]) counts[t] = (counts[t] || 0) + 1;
+                else unknown.add(t);
+            }
+            const parts = Object.keys(TILES).filter(k => counts[k]).map(k => `${TILES[k].name}(${k}) ${counts[k].toLocaleString()}`);
+            return { unknown: Array.from(unknown).sort((a, b) => a - b), counts, summary: parts.join(' · ') };
+        }
+
+        function validateTiles(verbose) {
+            const check = validateTileValues(gridData);
+            if (check.unknown.length) {
+                alert(`지원하지 않는 타일 번호: ${check.unknown.join(', ')}\n지원 타일: ${Object.keys(TILES).join(', ')}`);
+                return check;
+            }
+            if (verbose) alert(`타일 검증 통과\n${check.summary}`);
+            return check;
         }
 
         function fillStamp(startX, startY, w, h, typeVal) {
@@ -675,9 +747,9 @@
             if (!activeRegionPixels) return;
             let targetType = document.getElementById('fillTargetSelect').value;
 
-            let valMap = { sea: 1, river: 2, land: 0, mountain: 3, port: 5, airport: 6 };
+            let valMap = { sea: 1, river: 2, land: 0, mountain: 3, city: 4, port: 5, airport: 6, road: 8, pier: 51, bridge: 81, tunnel: 82 };
             let newValMap = valMap[brushBeforeFill] !== undefined ? valMap[brushBeforeFill] : 1;
-            let typeMapCode = { land: 0, sea: 1, river: 2, mountain: 3, port: 5, airport: 6 };
+            let typeMapCode = { land: 0, sea: 1, river: 2, mountain: 3, city: 4, port: 5, airport: 6, road: 8, pier: 51, bridge: 81, tunnel: 82 };
 
             for (let idx of activeRegionPixels) {
                 let currentVal = gridData[idx];
@@ -702,14 +774,7 @@
         function redrawGrid() {
             gridCtx.clearRect(0, 0, 500, 500);
 
-            const colorMap = {
-                1: '#1A237E', // Sea
-                2: '#00BCD4', // River
-                3: '#1B5E20', // Mountain
-                4: '#FFFFFF', // City
-                5: '#BDBDBD', // Port
-                6: '#424242'  // Airport
-            };
+            const colorMap = colorMapFromTiles();
 
             const regionColors = ['#7b1fa2', '#512da8', '#303f9f', '#00796b', '#c2185b', '#e65100'];
 
@@ -760,10 +825,19 @@
                 if (matchGrid && matchGrid[1]) {
                     const parsedArray = matchGrid[1].split(',').map(n => parseInt(n.trim(), 10));
                     if (parsedArray.length === GRID_SIZE * GRID_SIZE) {
+                        const check = validateTileValues(parsedArray);
+                        if (check.unknown.length) {
+                            alert(`지원하지 않는 타일 번호가 있습니다: ${check.unknown.join(', ')}\n지원 타일: ${Object.keys(TILES).join(', ')}`);
+                            return;
+                        }
                         gridData = new Uint8Array(parsedArray);
                         redrawGrid();
-                        alert("맵 파일 로드 성공!");
+                        alert("맵 파일 로드 성공!\n" + check.summary);
+                    } else {
+                        alert("데이터 크기가 일치하지 않습니다.");
                     }
+                } else {
+                    alert("지원하지 않거나 올바르지 않은 맵 파일 형식입니다.");
                 }
             };
             reader.readAsText(file);
@@ -786,7 +860,7 @@
                         for (let x = 0; x < 500; x++) {
                             let idx = (y * 500 + x) * 4;
                             let currentVal = gridData[y * 500 + x];
-                            if (currentVal >= 4) continue;
+                            if (isFacility(currentVal)) continue;
 
                             let r = imgData[idx], g = imgData[idx+1], b = imgData[idx+2];
 
@@ -852,7 +926,11 @@
                 3: '#1B5E20', 
                 4: '#FFFFFF', 
                 5: '#BDBDBD', 
-                6: '#424242'  
+                6: '#424242',
+                8: '#FFFF00',
+                51: '#795548',
+                81: '#B8860B',
+                82: '#FFA500'
             };
 
             for (let y = 0; y < 500; y++) {
