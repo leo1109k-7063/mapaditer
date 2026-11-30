@@ -192,6 +192,20 @@ def test_edit():
         }})()""")
         check(f"브러시 '{tool}' → 코드 {code} 기록", got > 0, str(got))
 
+    # 기존 시설 스탬프가 새 브러시 추가로 깨지지 않았는지
+    for tool, code, size in (("city", 4, 6), ("port", 5, 50), ("airport", 6, 500)):
+        got = pg.get(f"""(() => {{
+            gridData = new Uint8Array(250000);
+            setBrush('{tool}');
+            const s = scale; scale = 1;
+            lastCoord = {{x: 300, y: 300}};
+            paint({{clientX: 300, clientY: 300}});
+            scale = s;
+            let n = 0; for (const v of gridData) if (v === {code}) n++;
+            return {{n}};
+        }})()""")
+        check(f"시설 스탬프 '{tool}'가 {size}칸을 칠한다(기존 동작)", got["n"] == size, str(got))
+
     val = pg.js("JSON.stringify([validateTileValues(new Uint8Array([0,8,51,81,82])).unknown,"
                 "validateTileValues(new Uint8Array([0,7,9])).unknown])")
     check("타일 검증: 지원 코드 통과 / 미지원 코드 검출", val == '[[],[7,9]]', val)
@@ -241,6 +255,15 @@ def test_medit():
             return n;
         }})()""")
         check(f"브러시 '{tool}' → 코드 {code} 기록", got > 0, str(got))
+
+    stamp = pg.get("""(() => {
+        gridData = new Uint8Array(250000);
+        setBrush('city');
+        paintLine(300, 300, 300, 300);
+        let n = 0; for (const v of gridData) if (v === 4) n++;
+        return {n};
+    })()""")
+    check("시설 스탬프 'city'가 6칸을 칠한다(기존 동작)", stamp["n"] == 6, str(stamp))
 
     pg.js("gridData = new Uint8Array(250000); gridData[9*500+9] = 82; generateHTMLCode();")
     mex = pg.js("__els.get('codeOutput').value")

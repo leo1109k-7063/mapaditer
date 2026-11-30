@@ -327,7 +327,9 @@
             81: {name:'교량(강 위 도로)', color:'#B8860B', facility:false},
             82: {name:'터널(산 위 도로)', color:'#FFA500', facility:false}
         };
-        const BRUSH_TILE = { sea:1, river:2, land:0, mountain:3, road:8, pier:51, bridge:81, tunnel:82, city:4, port:5, airport:6 };
+        // 브러시로 칠하는 지형 타일(시설 4·5·6은 스탬프 전용이라 여기 없다)
+        const PAINT_TILE = { sea:1, river:2, land:0, mountain:3, road:8, pier:51, bridge:81, tunnel:82 };
+        const BRUSH_TILE = { ...PAINT_TILE, city:4, port:5, airport:6 };
         const isFacility = t => !!(TILES[t] && TILES[t].facility);
         const colorMapFromTiles = () => { const m = {}; for (const k in TILES) m[k] = TILES[k].color; return m; };
 
@@ -666,8 +668,8 @@
                 return;
             }
 
-            if (BRUSH_TILE[currentTool] !== undefined) {
-                let fillVal = BRUSH_TILE[currentTool];
+            if (PAINT_TILE[currentTool] !== undefined) {
+                let fillVal = PAINT_TILE[currentTool];
 
                 if (fillVal === 0) {
                     let bounds = findFacilityBounds(gx, gy);
