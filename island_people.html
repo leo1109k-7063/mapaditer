@@ -240,7 +240,31 @@ function setupPeople(){
  const want=input&&input.value!==''?Number(input.value):people.defaultCount;
  people.sim.setPopulation(want>0?want:people.defaultCount);
  bindPeople();
+ centerPlayerOnPeople();
  updatePeople(0);
+}
+// 첫 화면이 «사람이 보이는 곳»이 되도록 국민 무리 가까이에서 시작한다.
+function centerPlayerOnPeople(){
+ if(!people.sim)return;
+ const arr=people.sim.aliveList();
+ if(!arr.length)return;
+ let cx=0,cy=0;
+ for(const c of arr){cx+=c.x;cy+=c.y}
+ cx/=arr.length;cy/=arr.length;
+ let best=arr[0],bd=Infinity;
+ for(const c of arr){const d=(c.x-cx)*(c.x-cx)+(c.y-cy)*(c.y-cy);if(d<bd){bd=d;best=c}}
+ const spot=findSpawnNear(best.x,best.y+CONFIG.TILE*1.5);
+ player.spawnX=spot[0];player.spawnY=spot[1];
+ resetPlayer();
+}
+function findSpawnNear(x,y){
+ const T=CONFIG.TILE;
+ if(walkable(x,y))return [x,y];
+ for(let r=1;r<=14;r++)for(let a=0;a<16;a++){
+  const ang=a/16*Math.PI*2,nx=x+Math.cos(ang)*r*T,ny=y+Math.sin(ang)*r*T;
+  if(walkable(nx,ny))return [nx,ny];
+ }
+ return [x,y];
 }
 function bindPeople(){
  const panel=$('pplPanel');

@@ -23,7 +23,7 @@ header{position:sticky;top:0;z-index:20;background:linear-gradient(#0d1b17f2,#0d
 .pop.full b{color:var(--warn)}
 nav a{font-size:12px;color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:5px 9px}
 nav a:hover{color:#fff;border-color:#fff4}
-.stats{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;padding:10px 0 0}
+.stats{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;padding:10px 0 0;max-width:900px}
 .stats div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 4px;text-align:center;font-size:10.5px;color:var(--dim)}
 .stats b{display:block;font-size:15px;color:#eafbe6;font-variant-numeric:tabular-nums}
 .controls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -290,12 +290,14 @@ PG.setSort = function (key) {
 };
 
 /* ── 조작 ─────────────────────────────────────────────────── */
-PG.addImmigrants = function (n) {
+PG.addImmigrants = function (n, quiet) {
   if (!this.sim) return null;
   const res = this.sim.addImmigrants(n);
-  if (res.added === 0) toast('생존 인구가 상한 ' + res.cap + '명입니다. 더 받을 수 없습니다.');
-  else if (res.blocked > 0) toast(res.added + '명 이주 · 상한 ' + res.cap + '명이라 ' + res.blocked + '명은 못 들어왔습니다.');
-  else toast(res.added + '명이 이주해 왔습니다. (' + res.alive + ' / ' + res.cap + ')');
+  if (!quiet) {
+    if (res.added === 0) toast('생존 인구가 상한 ' + res.cap + '명입니다. 더 받을 수 없습니다.');
+    else if (res.blocked > 0) toast(res.added + '명 이주 · 상한 ' + res.cap + '명이라 ' + res.blocked + '명은 못 들어왔습니다.');
+    else toast(res.added + '명이 이주해 왔습니다. (' + res.alive + ' / ' + res.cap + ')');
+  }
   this.render();
   return res;
 };
@@ -543,8 +545,8 @@ PG.exportJSON = function () {
 window.PeopleGen = PG;
 PG.init();
 
-// 첫 화면: 예시로 12명 이주 (표가 비어 보이지 않게)
-if (PG.sim.aliveCount === 0) PG.addImmigrants(12);
+// 첫 화면: 예시로 12명 이주 (표가 비어 보이지 않게, 토스트 없이)
+if (PG.sim.aliveCount === 0) PG.addImmigrants(12, true);
 </script>
 </body>
 </html>
