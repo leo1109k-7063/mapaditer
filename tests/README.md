@@ -1,12 +1,17 @@
-# tests — newmap 2.0 타일 호환 검증
+# tests — newmap 2.0 타일 호환 · 국민 생애주기 검증
 
 `island_base.html`(게임 엔진)과 `edit.html` / `medit.html`(에디터)이 newmap 2.0이 만든 지도의
-모든 타일을 읽고 그리는지 확인하는 스크립트입니다.
+모든 타일을 읽고 그리는지, 그리고 `citizens.js`(이주민·생애주기 시뮬레이션)가 규칙대로
+동작하는지 확인하는 스크립트입니다.
 
 ```bash
 pip install quickjs          # 한 번만
-python3 tests/tile_compat_test.py
+python3 tests/tile_compat_test.py    # 타일 호환(41개)
+python3 tests/citizens_test.py       # 국민/생애주기(102개)
 ```
+
+`tile_compat_test.py`는 `newmap` 저장소의 `test_example/synthetic.html`을 참조하므로,
+저장소를 `../newmap`에 함께 클론해 두면 모든 항목이 통과합니다.
 
 브라우저나 Node 없이 페이지의 `<script>`를 QuickJS로 실제 실행합니다. DOM/캔버스는
 `tests/dom_stub.js`가 대신하며, `fillStyle`/`fillRect` 호출과 `putImageData` 픽셀을 기록하므로

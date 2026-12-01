@@ -7,16 +7,101 @@
 <style>
 :root{color-scheme:dark;--ink:#eff8ed;--panel:#172a24ed;--line:#ffffff26;--accent:#c7f39c}*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:#4caf50;font-family:system-ui,-apple-system,sans-serif;color:var(--ink)}button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}button:focus-visible{outline:2px solid white;outline-offset:3px}#world{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none}.hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;max-width:calc(100% - 24px);pointer-events:none}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 16px #0002;backdrop-filter:blur(8px);padding:10px 12px}.hud .panel{pointer-events:auto}.brand{font-weight:800;font-size:14px;letter-spacing:.03em;display:flex;gap:8px;align-items:center}.brand i{width:9px;height:9px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 3px #c7f39c25}.sub{font-size:11px;color:#c5d7c8;margin-top:4px;font-variant-numeric:tabular-nums}.tools{display:flex;gap:5px;padding:5px}.tools button,.maphead button{background:#ffffff0c;border:1px solid transparent;border-radius:9px;padding:8px 10px;font-size:12px;white-space:nowrap}.tools button:hover,.maphead button:hover{background:#ffffff20}.tools button[aria-pressed=true]{background:#c7f39c;color:#173524}.mini{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));padding:7px;width:152px;pointer-events:none}.mini canvas{display:block;width:136px;height:136px;image-rendering:pixelated;border-radius:7px}.maplabel{font-size:10px;color:#c5d7c8;margin:4px 2px 0;display:flex;justify-content:space-between}.hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);font-size:12px;white-space:nowrap;pointer-events:none}.hint kbd{display:inline-block;background:#ffffff15;border:1px solid #ffffff20;border-radius:4px;padding:2px 5px;margin:0 2px;font:inherit}.touch{display:none;position:fixed;inset:0;pointer-events:none;touch-action:none}.mobile .touch{display:block}.mobile .hint{display:none}.joystick{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(24px,calc(env(safe-area-inset-bottom) + 18px));width:clamp(110px,30vw,142px);aspect-ratio:1;border-radius:50%;background:#172a2460;border:2px solid #ffffff60;box-shadow:inset 0 0 0 9px #ffffff0b;pointer-events:auto;touch-action:none}.joystick:before,.joystick:after{content:'';position:absolute;left:50%;top:50%;background:#ffffff18;transform:translate(-50%,-50%);pointer-events:none}.joystick:before{width:70%;height:1px}.joystick:after{width:1px;height:70%}.knob{position:absolute;top:50%;left:50%;width:46%;height:46%;border-radius:50%;background:#e9fff8a6;border:2px solid #ffffffaa;box-shadow:0 3px 9px #0003;transform:translate(-50%,-50%);pointer-events:none}.actions{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(24px,calc(env(safe-area-inset-bottom) + 18px));display:flex;align-items:flex-end;gap:13px;pointer-events:auto}.round{border-radius:50%;border:2px solid #ffffff80;background:#172a247a;width:74px;height:74px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;font-weight:700;touch-action:none;box-shadow:0 4px 9px #0002}.round strong{font-size:25px;line-height:1.1}.round.run{width:58px;height:58px;margin-bottom:67px;margin-right:-12px;font-size:10px}.round.run strong{font-size:19px}.round.run[aria-pressed=true]{background:#c7f39c;color:#173524;border-color:#efffdc}.round:active{scale:.95}.mobile .mini{width:91px;padding:5px;top:80px}.mobile .mini canvas{width:79px;height:79px}.mobile .maplabel{font-size:9px}.mobile .maplabel span:first-child{font-size:0}.mobile .maplabel span:first-child:after{content:"MAP";font-size:9px}.mobile .hud{gap:5px}.mobile .tools button{padding:7px 8px}.mobile .brand{font-size:12px}.mobile .hud .panel:first-child{padding:8px 10px}.modal{position:fixed;inset:0;background:#071a13a8;display:grid;place-items:center;padding:16px;z-index:10}.modal[hidden]{display:none}.mapcard{background:#172a24;border:1px solid var(--line);border-radius:18px;padding:14px;max-width:100%;width:min(570px,90vw,calc(100dvh - 100px));box-shadow:0 16px 60px #0006}.maphead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.maphead strong{font-size:16px}.mapcard canvas{width:100%;display:block;aspect-ratio:1;image-rendering:pixelated;border-radius:8px}.legend{display:flex;flex-wrap:wrap;gap:7px 12px;font-size:11px;margin-top:10px}.legend span{display:flex;align-items:center;gap:5px}.legend i{width:10px;height:10px;border-radius:2px;border:1px solid #ffffff35}.toast{position:fixed;top:26%;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;font-size:13px;pointer-events:none;opacity:0;transition:opacity .2s;z-index:20}.toast.show{opacity:1}@media(max-height:420px){.mobile .mini{display:none}.joystick{width:100px;bottom:12px}.actions{bottom:12px}.round{width:64px;height:64px}.round.run{margin-bottom:45px;width:52px;height:52px}.mapcard{width:min(80vw,calc(100dvh - 85px));padding:6px}.legend{font-size:9px;gap:3px 7px}}
 </style>
+<style>
+/* ── 국민 시뮬레이션 패널 (citizens.js) ─────────────────────── */
+.civ{position:fixed;right:max(12px,env(safe-area-inset-right));top:196px;width:min(342px,calc(100vw - 24px));max-height:calc(100dvh - 216px);display:flex;flex-direction:column;gap:7px;padding:9px 10px;pointer-events:auto;z-index:6;font-size:12px}
+.civ.collapsed{max-height:none}
+.civ.collapsed .civbody{display:none}
+.civhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.civtitle{display:flex;align-items:center;gap:6px;background:none;border:0;padding:2px;font-weight:800;font-size:13px}
+.civtitle i{width:8px;height:8px;border-radius:50%;background:#8fd6ff;box-shadow:0 0 0 3px #8fd6ff22}
+.civtitle b{font-size:15px;color:#d9f3ff;font-variant-numeric:tabular-nums}
+.civtitle span{color:#9fb3a8;font-weight:600;font-size:11px}
+.civyear{font-size:11px;color:#c5d7c8;font-variant-numeric:tabular-nums}
+.civbody{display:flex;flex-direction:column;gap:7px;min-height:0}
+.civctrl{display:flex;gap:4px;flex-wrap:wrap}
+.civctrl button{background:#ffffff0f;border:1px solid #ffffff14;border-radius:8px;padding:6px 7px;font-size:11.5px;white-space:nowrap}
+.civctrl button:hover{background:#ffffff22}
+.civctrl button[aria-pressed=true]{background:#c7f39c;color:#173524}
+.civstats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.civstats span{background:#ffffff0a;border-radius:7px;padding:4px 3px;text-align:center;font-size:10px;color:#b9cbbd}
+.civstats b{display:block;font-size:13px;color:#eafbe6;font-variant-numeric:tabular-nums}
+.civsearch{display:flex;gap:4px}
+.civsearch input{flex:1;min-width:0;background:#0d1c17;border:1px solid #ffffff1f;border-radius:8px;padding:6px 8px;color:inherit;font:inherit;font-size:11.5px}
+.civsearch select{background:#0d1c17;border:1px solid #ffffff1f;border-radius:8px;padding:6px;color:inherit;font-size:11.5px}
+.civlist{overflow:auto;max-height:184px;display:flex;flex-direction:column;gap:3px;padding-right:2px}
+.civrow{display:flex;flex-direction:column;gap:2px;text-align:left;background:#ffffff08;border:1px solid transparent;border-radius:8px;padding:5px 7px;font-size:11px;color:#cfe0d3}
+.civrow:hover{background:#ffffff16}
+.civrow b{font-size:12px;color:#f2fff0}
+.civrow span{font-size:10.5px;color:#a9bdad}
+.civrow.dead{opacity:.55}
+.civempty{font-size:11px;color:#9fb3a8;padding:6px 4px;line-height:1.5}
+.civcap{font-size:10.5px;color:#ffd479}
+.civcap:empty{display:none}
+.civdetail{background:#0f231d;border:1px solid #ffffff1c;border-radius:10px;padding:8px;max-height:290px;overflow:auto}
+.civdhead{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.civdhead strong{font-size:13px}
+.civdhead button{background:none;border:0;font-size:12px;color:#a9bdad}
+.civdsub{font-size:10.5px;color:#a9bdad;margin:2px 0 6px;line-height:1.45}
+.civdgrid{display:grid;grid-template-columns:58px 1fr;gap:2px 6px;margin:0;font-size:11px}
+.civdgrid dt{color:#90a796}
+.civdgrid dd{margin:0;color:#e6f6e6;display:flex;flex-wrap:wrap;gap:4px;align-items:center;line-height:1.5}
+.civlink{background:#ffffff10;border:1px solid #ffffff18;border-radius:6px;padding:1px 5px;font-size:10.5px;color:#eafbe6}
+.civnone{color:#7f948a;font-size:10.5px}
+.civdlogtitle{margin:7px 0 3px;font-size:10.5px;color:#90a796}
+.civdlog{margin:0;padding-left:14px;font-size:10.5px;color:#cfe0d3;line-height:1.55}
+.civlog{display:flex;flex-direction:column;gap:2px;max-height:92px;overflow:auto;border-top:1px solid #ffffff12;padding-top:5px}
+.civlogrow{text-align:left;background:none;border:0;font-size:10.5px;color:#b7cabb;padding:1px 0;line-height:1.4}
+.civlogrow b{color:#e6f6e6;margin-right:3px}
+.civlogrow:hover{color:#fff}
+@media(max-height:640px){.civlist{max-height:104px}.civdetail{max-height:170px}}
+.mobile .civ{left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));top:auto;bottom:calc(env(safe-area-inset-bottom) + 178px);width:auto;max-height:44dvh}
+.mobile .civlist{max-height:84px}
+</style>
 </head>
 <body>
 <canvas id="world" aria-label="도트 월드 게임 화면"></canvas>
-<div class="hud"><div class="panel"><div class="brand"><i></i> DOT WORLD <span style="font-weight:400;color:#bcd2be">/ v0.1</span></div><div class="sub" id="status">맵 불러오는 중</div></div><div class="panel tools"><button id="load" title="HTML 맵 파일 불러오기">맵 열기</button><button id="mapBtn" aria-pressed="false">전체 지도</button><button id="zoomBtn" title="화면 확대 비율 변경">1×</button><button id="resetBtn" title="시작 위치로 이동">↺</button></div></div>
+<div class="hud"><div class="panel"><div class="brand"><i></i> DOT WORLD <span style="font-weight:400;color:#bcd2be">/ v0.1</span></div><div class="sub" id="status">맵 불러오는 중</div></div><div class="panel tools"><button id="load" title="HTML 맵 파일 불러오기">맵 열기</button><button id="mapBtn" aria-pressed="false">전체 지도</button><button id="civBtn" aria-pressed="true" title="국민 패널 접기/열기">국민</button><button id="zoomBtn" title="화면 확대 비율 변경">1×</button><button id="resetBtn" title="시작 위치로 이동">↺</button></div></div>
 <div class="panel mini"><canvas id="mini" width="150" height="150"></canvas><div class="maplabel"><span>WORLD MAP</span><span id="mapSize">500²</span></div></div>
+<div class="panel civ collapsed" id="civPanel">
+  <div class="civhead">
+    <button class="civtitle" id="civToggle" aria-expanded="true"><i></i>국민 <b id="civPop">0</b><span>/ 500</span></button>
+    <span class="civyear" id="civYear">0년차</span>
+  </div>
+  <div class="civbody">
+    <div class="civctrl" id="civAdd">
+      <button data-add="1">+1명</button>
+      <button data-add="10">+10명</button>
+      <button data-add="50">+50명</button>
+      <button id="civAuto" aria-pressed="false">자동 이주</button>
+    </div>
+    <div class="civctrl">
+      <button id="civNext">+1년</button>
+      <button id="civPlay" aria-pressed="false">▶ 자동</button>
+      <button id="civSpeed" title="자동 진행 속도">1×</button>
+      <button id="civReset" title="국민 기록을 처음으로">↺</button>
+    </div>
+    <div class="civstats" id="civStats"></div>
+    <div class="civsearch">
+      <input id="civSearch" type="search" placeholder="이름 · 가문 · ID 검색" autocomplete="off">
+      <select id="civFilter" aria-label="국민 목록 필터">
+        <option value="alive">생존</option>
+        <option value="dead">사망</option>
+        <option value="all">전체</option>
+      </select>
+    </div>
+    <div class="civcap" id="civCap"></div>
+    <div class="civlist" id="civList"></div>
+    <div class="civdetail" id="civDetail" hidden></div>
+    <div class="civlog" id="civLog"></div>
+  </div>
+</div>
 <div class="panel hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동　<kbd>Shift</kbd> 달리기　<kbd>Space</kbd> 점프　<kbd>M</kbd> 지도</div>
 <div class="touch"><div class="joystick" id="stick" aria-label="이동 조이스틱"><div class="knob" id="knob"></div></div><div class="actions"><button class="round run" id="run" aria-pressed="false"><strong>»</strong>달리기</button><button class="round" id="jump"><strong>↑</strong>점프</button></div></div>
 <input type="file" id="file" accept=".html,.htm,.json" hidden>
 <div class="modal" id="mapModal" hidden><div class="mapcard"><div class="maphead"><strong>전체 지도</strong><button id="closeMap">닫기 ✕</button></div><canvas id="fullMap" width="500" height="500"></canvas><div id="legend" class="legend"></div></div></div>
 <div class="panel toast" id="toast" role="status"></div>
+<script src="citizens.js"></script>
 <script>
 'use strict';
 // ── 1. 월드 설정: 맵 셀 하나 = 32×32 월드 픽셀 ──────────────────────
@@ -74,6 +159,15 @@ function installMap(m){
  for(let i=0;i<map.data.length;i++){let c=rgb[map.data[i]],j=i*4;im.data[j]=c[0];im.data[j+1]=c[1];im.data[j+2]=c[2];im.data[j+3]=255}g.putImageData(im,0,0);
  [player.spawnX,player.spawnY]=chooseSpawn();resetPlayer();$('mapSize').textContent=map.width+'×'+map.height;
  $('legend').replaceChildren(...Object.entries(TERRAIN).map(([id,t])=>{let s=document.createElement('span'),i=document.createElement('i');i.style.background=map.colors[id];s.append(i,document.createTextNode(t.name));return s}));
+ setupCitizens();
+}
+// ── 2-b. 국민 시뮬레이션 연결(citizens.js) ─────────────────────────
+const citizens={sim:null};
+function setupCitizens(){
+ citizens.sim=null;
+ if(!window.CitizenSim)return;
+ citizens.sim=window.CitizenSim.create({width:map.width,height:map.height,tile:CONFIG.TILE,tileAt,passable,seed:20261201,max:window.CitizenSim.MAX_POPULATION});
+ if(window.CitizenUI)window.CitizenUI.attach({sim:citizens.sim,toast});
 }
 function resetPlayer(){Object.assign(player,{x:player.spawnX,y:player.spawnY,dir:'down',state:'idle',moving:false,phase:0,jump:-1,swim:false});clearInput();updateCamera()}
 // ── 3. 캐릭터 렌더러: 기본 12×16 도트, 각 파츠와 팔레트 독립 ──────────
@@ -136,6 +230,7 @@ function render(now){
  if(t===51&&hash%3===0){ctx.fillStyle='#00000026';ctx.fillRect(xx,yy+4+(hash>>>4)%24,32,1)}
  if(t===82){ctx.fillStyle='#00000055';ctx.fillRect(xx+3,yy+13,26,2);ctx.fillStyle='#ffffff30';ctx.fillRect(xx+3,yy+16,26,1)}
  }}
+ if(citizens.sim&&window.CitizenRenderer)window.CitizenRenderer.draw(ctx,citizens.sim,view,now);
  AvatarRenderer.draw(ctx,player,avatar);
 }
 function drawMap(target){const g=target.getContext('2d'),w=target.width,h=target.height;g.imageSmoothingEnabled=false;g.drawImage(map.bitmap,0,0,w,h);const W=map.width*CONFIG.TILE,H=map.height*CONFIG.TILE;const px=player.x/W*w,py=player.y/H*h;g.strokeStyle='#ffffffb0';g.lineWidth=1;g.strokeRect(clamp(view.x/W*w,0,w),clamp(view.y/H*h,0,h),Math.min(w,view.w/view.zoom/W*w),Math.min(h,view.h/view.zoom/H*h));g.fillStyle='#fff';g.beginPath();g.arc(px,py,target=== $('mini')?3:5,0,Math.PI*2);g.fill();g.strokeStyle='#25342b';g.stroke()}
@@ -164,7 +259,16 @@ resize();installMap({width:500,height:500,data:defaultData,colors:DEFAULT_COLORS
 let last=performance.now(),lastHUD=-Infinity;
 function frame(now){const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if($('mapModal').hidden)update(dt);render(now);if(now-lastHUD>100){lastHUD=now;const tile=TERRAIN[tileAt(player.x,player.y)]?.name||'경계',state={idle:'대기',walk:'걷기',run:'달리기',jump:'점프',swim:'수영'}[player.state];$('status').textContent=`${tile} · ${state} | ${Math.floor(player.x/32)}, ${Math.floor(player.y/32)}`;drawMap($('mini'))}requestAnimationFrame(frame)}requestAnimationFrame(frame);
 // 개발용 확장 API: 기존 플레이 로직과 캐릭터 커마/향후 오브젝트 모듈을 분리.
-window.WorldGame={config:CONFIG,terrain:TERRAIN,avatar,loadMap:(text,name='map.html')=>installMap(parseMap(text,name)),getState:()=>({...player,tile:tileAt(player.x,player.y),zoom:view.zoom,mobile:view.mobile}),getMap:()=>({width:map.width,height:map.height,data:map.data.slice(),colors:{...map.colors}}),setAvatar:patch=>Object.assign(avatar,patch),tileAt,passable,reset:resetPlayer};
+// 국민 클릭 → 상세 정보
+canvas.addEventListener('click',e=>{
+ if(!citizens.sim||!window.CitizenUI||!$('mapModal').hidden)return;
+ const r=canvas.getBoundingClientRect(),wx=view.x+(e.clientX-r.left)/view.zoom,wy=view.y+(e.clientY-r.top)/view.zoom;
+ const hit=citizens.sim.findAt(wx,wy,20);
+ if(hit){window.CitizenUI.select(hit.id);toast(hit.clanShort+' '+hit.given+' · '+hit.age+'세')}
+});
+$('civBtn').onclick=()=>{if(window.CitizenUI)window.CitizenUI.setOpen(!window.CitizenUI.open)};
+window.WorldGame={config:CONFIG,terrain:TERRAIN,avatar,loadMap:(text,name='map.html')=>installMap(parseMap(text,name)),getState:()=>({...player,tile:tileAt(player.x,player.y),zoom:view.zoom,mobile:view.mobile}),getMap:()=>({width:map.width,height:map.height,data:map.data.slice(),colors:{...map.colors}}),setAvatar:patch=>Object.assign(avatar,patch),tileAt,passable,reset:resetPlayer,
+ citizens:()=>citizens.sim,addCitizens:n=>citizens.sim?citizens.sim.addImmigrants(n):null,advanceYear:()=>citizens.sim?citizens.sim.advanceYear():null,citizenSummary:()=>citizens.sim?citizens.sim.summary():null,citizenList:o=>citizens.sim?citizens.sim.list(o):null,citizenDetail:id=>citizens.sim?citizens.sim.detail(id):null};
 </script>
 </body>
 </html>
