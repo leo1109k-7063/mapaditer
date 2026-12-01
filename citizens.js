@@ -117,6 +117,40 @@
   const ACTIVITY = { walk: '산책 중', rest: '쉬는 중', look: '두리번거리는 중', chat: '이야기 중', idle: '서 있는 중' };
   const WALK_STATES = ['walk', 'rest', 'look', 'chat', 'idle'];
 
+  /* ── 0-c. 국민 스프라이트 크기(나이대별) ───────────────────────
+   * 맵 위 국민은 나이대에 따라 다음 픽셀 크기로 «정확히» 그린다.
+   *   · 12세 이하(0~12세)   : 16 × 21 px
+   *   · 13세 이상 18세 미만 : 20 × 26 px
+   *   · 18세 이상(성인)     : 24 × 32 px  ← 유저 캐릭터(12×16 도트 × SPRITE_SCALE 2)와 같은 크기
+   * 그림은 24×32 설계 도트로 정의해 두고, 실제 크기에 맞춰 가로·세로를 비례해
+   * 정수 픽셀 경계로 그린다(도트 그림자·몸체·머리·말풍선 위치가 모두 따라온다). */
+  const SPRITE_DESIGN = {w: 24, h: 32};    // 성인 기준 설계 도트
+  const SPRITE_SIZES = {
+    child: {w: 16, h: 21},   // age <= 12
+    teen: {w: 20, h: 26},    // 13 <= age < 18
+    adult: {w: 24, h: 32}    // age >= 18
+  };
+  const SPRITE_CHILD_MAX_AGE = 12;         // 아동 크기 상한 나이
+  const SPRITE_TEEN_MAX_AGE = 17;          // 청소년 크기 상한 나이
+
+  /** 나이 → 스프라이트 크기 {w,h}. 12세 이하 16×21, 13~17세 20×26, 18세 이상 24×32. */
+  function sizeForAge(age) {
+    const a = Number(age);
+    if (!isFinite(a)) return SPRITE_SIZES.adult;
+    if (a <= SPRITE_CHILD_MAX_AGE) return SPRITE_SIZES.child;
+    if (a <= SPRITE_TEEN_MAX_AGE) return SPRITE_SIZES.teen;
+    return SPRITE_SIZES.adult;
+  }
+
+  /** 겹침 분리·클릭 판정에 쓰는 반폭(px) — 나이대 크기의 절반 */
+  function npcRadius(age) {
+    const a = Number(age);
+    if (!isFinite(a)) return SPRITE_SIZES.adult.w / 2;
+    if (a <= SPRITE_CHILD_MAX_AGE) return SPRITE_SIZES.child.w / 2;
+    if (a <= SPRITE_TEEN_MAX_AGE) return SPRITE_SIZES.teen.w / 2;
+    return SPRITE_SIZES.adult.w / 2;
+  }
+
   /* ── 1. 작은 유틸 ─────────────────────────────────────────────── */
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 
@@ -1001,13 +1035,27 @@
     return out;
   };
 
-  Sim.prototype.findAt = function (wx, wy, radius) {
-    const r = radius == null ? 16 : radius;
-    let best = null, bestD = r * r;
+  /* 클릭 판정 박스: 나이대 스프라이트 상자(발끝 c.y, 가로 중심 c.x)에 여유(pad)를 더한다. */
+  Sim.prototype.hitRect = function (c, pad) {
+    const p = pad == null ? 4 : pad;
+    const sz = sizeForAge(c.age);
+    return {
+      x0: c.x - sz.w / 2 - p, y0: c.y - sz.h - p,
+      x1: c.x + sz.w / 2 + p, y1: c.y + p
+    };
+  };
+
+  Sim.prototype.findAt = function (wx, wy, pad) {
+    const p = pad == null ? 4 : pad;
+    let best = null, bestD = Infinity;
     const arr = this.aliveList();
     for (let i = 0; i < arr.length; i++) {
       const c = arr[i];
-      const dx = c.x - wx, dy = c.y - wy - 8;
+      const sz = sizeForAge(c.age);
+      if (wx < c.x - sz.w / 2 - p || wx > c.x + sz.w / 2 + p) continue;
+      if (wy < c.y - sz.h - p || wy > c.y + p) continue;
+      // 상자 안에서 스프라이트 중심에 가장 가까운 사람
+      const dx = c.x - wx, dy = (c.y - sz.h / 2) - wy;
       const d = dx * dx + dy * dy;
       if (d < bestD) { bestD = d; best = c; }
     }
@@ -1211,32 +1259,44 @@
   };
 
   // 겹친 국민을 살짝 밀어내 서로 통과하지 않게 한다(작은 격자 사용).
+  // 분리 거리는 각자의 스프라이트 반폭(8·10·12px)에서 나온다 — 큰 국민은 더 넓게 벌어진다.
   Sim.prototype.separate = function () {
     const arr = this.aliveList();
-    if (arr.length < 2) return;
-    const cell = 20, grid = Object.create(null);
-    for (let i = 0; i < arr.length; i++) {
+    const n = arr.length;
+    if (n < 2) return;
+    const cell = 24, grid = Object.create(null);
+    for (let i = 0; i < n; i++) {
       const c = arr[i];
       const k = (Math.floor(c.x / cell)) + ',' + (Math.floor(c.y / cell));
       (grid[k] || (grid[k] = [])).push(c);
     }
-    for (let i = 0; i < arr.length; i++) {
+    for (let i = 0; i < n; i++) {
       const c = arr[i];
-      const list = grid[(Math.floor(c.x / cell)) + ',' + (Math.floor(c.y / cell))];
-      if (!list || list.length < 2) continue;
-      for (let j = 0; j < list.length; j++) {
-        const o = list[j];
-        if (o === c) continue;
-        const dx = c.x - o.x, dy = c.y - o.y, d2 = dx * dx + dy * dy;
-        if (d2 > 49) continue;
-        if (d2 < 0.04) {
-          const jx = c.x + (this.rng() - 0.5) * 0.8, jy = c.y + (this.rng() - 0.5) * 0.8;
-          if (this.canStand(jx, jy)) { c.x = jx; c.y = jy; }
-          continue;
+      const rc = npcRadius(c.age);
+      const gx = Math.floor(c.x / cell), gy = Math.floor(c.y / cell);
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const list = grid[(gx + ox) + ',' + (gy + oy)];
+          if (!list) continue;
+          for (let j = 0; j < list.length; j++) {
+            const o = list[j];
+            if (o === c || o.index < c.index) continue;   // 같은 쪽은 한 번만
+            const want = (rc + npcRadius(o.age)) * 0.62;   // 겹치지 않게 설 거리(px)
+            const dx = c.x - o.x, dy = c.y - o.y, d2 = dx * dx + dy * dy;
+            if (d2 > want * want) continue;
+            if (d2 < 0.04) {
+              const jx = c.x + (this.rng() - 0.5) * 0.8, jy = c.y + (this.rng() - 0.5) * 0.8;
+              if (this.canStand(jx, jy)) { c.x = jx; c.y = jy; }
+              continue;
+            }
+            const dist = Math.sqrt(d2), push = (want - dist) * 0.35;
+            const nx = dx / dist * push, ny = dy / dist * push;
+            const cx = c.x + nx, cy = c.y + ny;
+            if (this.canStand(cx, cy)) { c.x = cx; c.y = cy; }
+            const ox2 = o.x - nx, oy2 = o.y - ny;
+            if (this.canStand(ox2, oy2)) { o.x = ox2; o.y = oy2; }
+          }
         }
-        const dist = Math.sqrt(d2), push = (7 - dist) * 0.3;
-        const nx = c.x + dx / dist * push, ny = c.y + dy / dist * push;
-        if (this.canStand(nx, ny)) { c.x = nx; c.y = ny; }
       }
     }
   };
@@ -1339,6 +1399,10 @@
 
   /* ── 5. 렌더러: 뷰포트 안 국민만 그린다 ─────────────────────── */
   const CitizenRenderer = {
+    // 나이대별 스프라이트 크기(페이지·테스트에서도 같은 값을 쓴다)
+    sizeForAge: sizeForAge,
+    SPRITE_SIZES: SPRITE_SIZES,
+    SPRITE_DESIGN: SPRITE_DESIGN,
     draw: function (g, sim, view, now) {
       if (!sim) return 0;
       const z = view.zoom || 1;
@@ -1356,64 +1420,101 @@
       return list.length;
     },
     drawMarker: function (g, c, now) {
+      const sz = sizeForAge(c.age);
       g.save();
       g.strokeStyle = '#ffe066';
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(c.x, c.y - 6, 13 + Math.sin((now || 0) / 250) * 1.5, 0, Math.PI * 2);
+      g.arc(c.x, c.y - sz.h / 2, Math.max(sz.w, sz.h) / 2 + 4 + Math.sin((now || 0) / 250) * 1.5, 0, Math.PI * 2);
       g.stroke();
       g.restore();
     },
+    /* 한 사람 그리기. 스프라이트 상자는 정확히 sizeForAge(age) 크기이고
+     * 발끝이 (c.x, c.y), 가로 중심이 c.x 다. 설계 도트(24×32)를 실제 크기로 줄여 쓴다. */
     drawOne: function (g, c, now, zoom) {
-      const age = c.age;
-      const s = age < TEEN_FROM ? 0.66 : age < ADULT_AGE ? 0.82 : 1;
+      const sz = sizeForAge(c.age);
+      const W = sz.w, H = sz.h;
       const wk = c.walk || {};
       const walking = wk.state === 'walk';
       const step = walking ? Math.sin((c.phase || 0) * 1.55) : 0;      // -1..1
       const bob = walking ? (Math.abs(step) > 0.45 ? 1 : 0)
         : (wk.state === 'rest' ? (Math.sin(((now || 0) / 780) + c.index) > 0.5 ? 1 : 0) : 0);
       const x = Math.round(c.x), y = Math.round(c.y) - bob;
+      const left = x - (W >> 1), top = y - H;
       const L = c.look, dir = c.dir || 'down';
-      const swing = Math.round(step * 2);
-      g.fillStyle = 'rgba(12,30,20,.28)';
-      g.fillRect(x - 4 * s, y - 1, 8 * s, 3);
-      // 다리: 걸을 때 앞뒤로 번갈아
-      g.fillStyle = L.pants;
-      g.fillRect(x - 3 * s, y - 6 * s, 2 * s, 5 * s + Math.max(0, -swing));
-      g.fillRect(x + 1 * s, y - 6 * s, 2 * s, 5 * s + Math.max(0, swing));
-      // 몸통
-      g.fillStyle = L.shirt;
-      g.fillRect(x - 4 * s, y - 12 * s, 8 * s, 7 * s);
-      g.fillStyle = 'rgba(0,0,0,.12)';
-      g.fillRect(x - 4 * s, y - 6.4 * s, 8 * s, 1.2 * s);
-      // 팔: 다리와 반대로 흔든다
-      g.fillStyle = L.shirt;
-      g.fillRect(x - 5.4 * s, y - 11 * s + swing, 1.8 * s, 4.4 * s);
-      g.fillRect(x + 3.6 * s, y - 11 * s - swing, 1.8 * s, 4.4 * s);
-      // 머리
-      g.fillStyle = L.skin;
-      g.fillRect(x - 3 * s, y - 18 * s, 7 * s, 6 * s);
-      // 머리카락(방향에 따라 앞머리 위치가 바뀐다)
-      g.fillStyle = L.hair;
-      g.fillRect(x - 3 * s, y - 19 * s, 7 * s, 2.4 * s);
-      g.fillRect(x - (dir === 'left' ? 4.2 : 3) * s, y - 18 * s, 1.6 * s, 3.4 * s);
-      if (dir === 'up') g.fillRect(x - 3 * s, y - 18 * s, 7 * s, 4.6 * s);
-      // 눈(가까이 볼 때만)
-      if (zoom >= 1.5 && dir !== 'up') {
-        g.fillStyle = '#2b2b30';
-        const ex = dir === 'left' ? -2.2 : dir === 'right' ? -0.6 : -2;
-        g.fillRect(x + ex * s, y - 16 * s, 1, 1.4);
-        g.fillRect(x + (ex + 3.4) * s, y - 16 * s, 1, 1.4);
+      const side = dir === 'left' || dir === 'right';
+      const back = dir === 'up';
+      const flip = dir === 'left';
+      // 설계 좌표(0~24, 0~32) → 실제 픽셀 경계
+      const RX = W / SPRITE_DESIGN.w, RY = H / SPRITE_DESIGN.h;
+      const px = (v) => Math.round(v * RX);
+      const py = (v) => Math.round(v * RY);
+      const r = (x0, y0, x1, y1, col) => {
+        let a = px(x0), b = px(x1);
+        if (flip) { const t = W - b; b = W - a; a = t; }
+        const w = b - a, h = py(y1) - py(y0);
+        if (w <= 0 || h <= 0) return;
+        g.fillStyle = col;
+        g.fillRect(left + a, top + py(y0), w, h);
+      };
+      const sw = walking ? Math.round(step * 3) : 0;   // 다리·팔 흔들림(설계 도트)
+      const liftL = Math.max(0, -sw), liftR = Math.max(0, sw);   // 들린 발
+      // 1) 발밑 도트 그림자(발을 그리기 전에 깔아 둔다)
+      r(2, 30, 22, 32, 'rgba(12,30,20,.28)');
+      // 2) 다리(바지) — 걸을 때 앞뒤로 번갈아 들리고, 3) 신발은 짙은 그늘
+      r(6, 24, 10, 30 - liftL, L.pants);
+      r(14, 24, 18, 30 - liftR, L.pants);
+      r(4, 30 - liftL, 10, 32 - liftL, 'rgba(0,0,0,.30)');
+      r(14, 30 - liftR, 20, 32 - liftR, 'rgba(0,0,0,.30)');
+      // 4) 몸통(셔츠)과 밑단 그늘
+      r(6, 16, 18, 26, L.shirt);
+      r(6, 24, 18, 26, 'rgba(0,0,0,.12)');
+      // 5) 팔(셔츠)·손(살색) — 다리와 반대로 흔든다(옆모습은 한쪽 팔만)
+      if (side) {
+        r(12, 18 - sw, 18, 22 - sw, L.shirt);
+        r(12, 22 - sw, 18, 26 - sw, L.skin);
+      } else {
+        r(2, 18 + sw, 6, 22 + sw, L.shirt);
+        r(18, 18 - sw, 22, 22 - sw, L.shirt);
+        r(2, 22 + sw, 6, 26 + sw, L.skin);
+        r(18, 22 - sw, 22, 26 - sw, L.skin);
       }
-      // 행동 표시: 쉬는 중 · 이야기 중
+      // 6) 머리카락 — 유저 캐릭터와 같은 12×16 도트 구성(넓은 머리)
+      r(6, 0, 18, 2, L.hair);          // 정수리
+      r(2, 2, 22, 4, L.hair);          // 머리 띠
+      r(0, 4, 24, 14, L.hair);         // 머리카락 전체 폭
+      // 7) 얼굴 — 정면·옆모습·뒤통수
+      if (back) {
+        r(4, 6, 20, 16, L.hair);       // 뒤통수는 머리카락으로 덮는다
+        r(10, 16, 14, 20, L.skin);     // 목덜미
+        r(10, 18, 14, 20, 'rgba(0,0,0,.12)');
+      } else if (side) {
+        r(10, 6, 20, 16, L.skin);      // 옆얼굴
+        r(10, 16, 18, 18, 'rgba(0,0,0,.12)');
+        r(6, 6, 12, 8, L.hair);        // 앞머리
+        if (zoom >= 1.5) r(16, 10, 18, 14, '#2b2b30');   // 한쪽 눈
+        r(18, 12, 20, 14, 'rgba(0,0,0,.10)');            // 코 그림자
+      } else {
+        r(4, 6, 20, 16, L.skin);       // 얼굴
+        r(6, 16, 18, 18, 'rgba(0,0,0,.12)');   // 턱 그늘
+        r(4, 6, 8, 8, L.hair);         // 앞머리 왼쪽
+        r(14, 6, 20, 8, L.hair);       // 앞머리 오른쪽
+        if (zoom >= 1.5) {
+          r(6, 10, 8, 14, '#2b2b30');
+          r(16, 10, 18, 14, '#2b2b30');
+        }
+        r(4, 12, 6, 14, 'rgba(239,157,142,.55)');   // 볼
+        r(18, 12, 20, 14, 'rgba(239,157,142,.55)');
+      }
+      // 8) 행동 표시: 쉬는 중 · 이야기 중
       if (wk.state === 'rest' && Math.sin(((now || 0) / 620) + c.index) > 0.2) {
         g.fillStyle = 'rgba(255,255,255,.62)';
-        g.fillRect(x + 4 * s, y - 22 * s, 2, 2);
-        g.fillRect(x + 6.5 * s, y - 25 * s, 3, 2);
+        g.fillRect(x + (W >> 2), top - 3, 2, 2);
+        g.fillRect(x + (W >> 1) + 1, top - 6, 3, 2);
       } else if (wk.state === 'chat') {
         g.fillStyle = 'rgba(214,244,255,.8)';
-        g.fillRect(x - 2 * s, y - 23 * s, 7 * s, 3);
-        g.fillRect(x + 6 * s, y - 20.5 * s, 4, 2);
+        g.fillRect(x - (W >> 2), top - 4, (W >> 1) + 2, 3);
+        g.fillRect(x + (W >> 1), top - 1, 4, 2);
       }
     },
 
@@ -1428,7 +1529,7 @@
       if (!lines.length) return;
       const z = Math.max(0.35, (view && view.zoom) || 1);
       g.save();
-      g.translate(c.x, c.y - 30);
+      g.translate(c.x, c.y - sizeForAge(c.age).h - 2);   // 스프라이트 머리 위
       g.scale(1 / z, 1 / z);
       g.font = '600 11px system-ui, sans-serif';
       let w = 0;
@@ -1471,6 +1572,10 @@
     WALK: WALK,
     ACTIVITY: ACTIVITY,
     WALK_STATES: WALK_STATES,
+    SPRITE_SIZES: SPRITE_SIZES,
+    SPRITE_DESIGN: SPRITE_DESIGN,
+    sizeForAge: sizeForAge,
+    npcRadius: npcRadius,
     stageOf: stageOf,
     newWalker: newWalker,
     SEX_LABEL: SEX_LABEL, GENDER_LABEL: GENDER_LABEL, ORIENT_LABEL: ORIENT_LABEL, STATUS_LABEL: STATUS_LABEL,

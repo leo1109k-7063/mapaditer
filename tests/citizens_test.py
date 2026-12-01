@@ -25,6 +25,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 STUB = (HERE / "dom_stub.js").read_text(encoding="utf-8")
 CITIZENS = (ROOT / "citizens.js").read_text(encoding="utf-8")
+# citizens.js는 배포 캐시를 피하려고 ?v=... 를 붙여 부를 수 있다.
+SCRIPT_TAG = re.compile(r'<script src="citizens\.js(\?[^"]*)?"></script>')
 
 FAILS, PASSES = [], []
 
@@ -517,8 +519,8 @@ def test_people_page():
             "pplShuffle", "pplGather", "pplStats", "pplCard", "pplToggle", "pplMood"]
     missing = [i for i in need if ('id="%s"' % i) not in text]
     check("국민 패널 요소 ID 모두 존재", not missing, str(missing))
-    check("citizens.js를 먼저 불러옴", '<script src="citizens.js"></script>' in text and
-          text.index('<script src="citizens.js"></script>') < text.index("const CONFIG"))
+    check("citizens.js를 먼저 불러옴", SCRIPT_TAG.search(text) is not None and
+          SCRIPT_TAG.search(text).start() < text.index("const CONFIG"))
     check("기본 국민 50명으로 시작", p.js("window.WorldGame.people().aliveCount") == 50, str(p.js("window.WorldGame.people().aliveCount")))
     check("입력칸 기본값 50", 'id="pplInput"' in text and 'value="50"' in text and p.js("people.defaultCount") == 50)
     check("인원 표시 50", p.js("__els.get('pplCount').textContent") == 50)
@@ -711,6 +713,153 @@ def test_markup():
     check("세 페이지가 같은 citizens.js를 공유", CITIZENS.count("global.CitizenSim = API") == 1)
 
 
+def test_sprite_size():
+    print("== 17. 나이대별 국민 스프라이트 크기(16×21·20×26·24×32) ==")
+    s = Sim(seed=20261201)
+    bands = s.get("""(()=>{const r=window.CitizenSim.sizeForAge;
+      return [0,1,3,5,9,11,12,13,14,15,16,17,18,19,20,30,45,65,100].map(a=>{const v=r(a);return [a,v.w,v.h]});
+    })()""")
+    child = [(a, w, h) for a, w, h in bands if a <= 12]
+    teen = [(a, w, h) for a, w, h in bands if 13 <= a <= 17]
+    adult = [(a, w, h) for a, w, h in bands if a >= 18]
+    check("12세 이하(0~12) → 16×21", all((w, h) == (16, 21) for _, w, h in child), str(child))
+    check("13~17세 → 20×26", all((w, h) == (20, 26) for _, w, h in teen), str(teen))
+    check("18세 이상 → 24×32", all((w, h) == (24, 32) for _, w, h in adult), str(adult))
+    check("경계값 12세는 아동, 13세는 청소년, 17세는 청소년, 18세는 성인",
+          [s.get("window.CitizenSim.sizeForAge(%d).w" % a) for a in (12, 13, 17, 18)] == [16, 20, 20, 24])
+    check("성인 국민 24×32 = 유저 캐릭터(12×16 도트 × SPRITE_SCALE 2)", s.get("(()=>{const v=window.CitizenSim.sizeForAge(30);return v.w===12*2&&v.h===16*2})()") is True)
+    check("크기가 아동 < 청소년 < 성인 순서", s.get("(()=>{const a=window.CitizenSim.sizeForAge(5),b=window.CitizenSim.sizeForAge(15),c=window.CitizenSim.sizeForAge(30);return a.w<b.w&&b.w<c.w&&a.h<b.h&&b.h<c.h})()") is True)
+    check("CitizenRenderer도 같은 크기표를 씀",
+          s.get("(()=>{const r=window.CitizenRenderer.sizeForAge;return [r(5).w,r(15).w,r(30).w]})()") == [16, 20, 24])
+    check("겹침 분리 반경도 나이대 크기를 따름",
+          s.get("[0,15,30].map(a=>window.CitizenSim.npcRadius(a))") == [8, 10, 12])
+
+    # 실제로 그린 사각형의 경계 상자를 재어 크기를 확인한다(스텁 캔버스가 fillRect를 기록).
+    MEASURE = """(()=>{
+      const g = __mkEl('canvas','measure').getContext('2d');
+      const out = [];
+      for (const age of [5, 15, 30]) {
+        const c = S.makeCitizen({age: age, x: 400, y: 400, jitter: 0});
+        c.walk.state = 'idle'; c.moving = false; c.dir = 'down';
+        g.__fills.length = 0;
+        window.CitizenRenderer.drawOne(g, c, 0, 1);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const f of g.__fills) {
+          x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y);
+          x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h);
+        }
+        out.push({age: age, w: x1 - x0, h: y1 - y0,
+          left: x0 - c.x, right: x1 - c.x, top: y0 - c.y, bottom: y1 - c.y,
+          parts: g.__fills.length});
+      }
+      return out;
+    })()"""
+    drawn = s.get(MEASURE)
+    check("그린 스프라이트가 정확히 16×21 / 20×26 / 24×32",
+          [(d["w"], d["h"]) for d in drawn] == [(16, 21), (20, 26), (24, 32)], str(drawn))
+    check("가로 중심이 국민 좌표와 같음(좌우 -w/2 ~ +w/2)",
+          all(d["left"] == -(d["w"] // 2) and d["right"] == d["w"] // 2 for d in drawn), str(drawn))
+    check("발끝이 국민 좌표(y)에 닿음", all(d["bottom"] == 0 and d["top"] == -d["h"] for d in drawn), str(drawn))
+    check("머리·몸체·그림자 등 여러 조각으로 그림", all(d["parts"] >= 8 for d in drawn), str([d["parts"] for d in drawn]))
+
+    # 방향·걷기 애니메이션에서도 상자를 넘지 않는다(걷기는 1px 들썩임 허용).
+    OVER = """(()=>{
+      const g = __mkEl('canvas','over').getContext('2d');
+      const bad = [];
+      for (const age of [5, 15, 30]) {
+        for (const dir of ['down', 'up', 'left', 'right']) {
+          for (const st of ['idle', 'walk', 'rest', 'look', 'chat']) {
+            const c = S.makeCitizen({age: age, x: 300, y: 300, jitter: 0});
+            c.dir = dir; c.walk.state = st; c.phase = 13;
+            for (const now of [0, 640, 1300]) {
+              g.__fills.length = 0;
+              window.CitizenRenderer.drawOne(g, c, now, 2);
+              const sz = window.CitizenRenderer.sizeForAge(age);
+              for (const f of g.__fills) {
+                // 행동 표시(쉬기·이야기 점)는 머리 위에 뜨는 표시라 상자 밖이 정상이다.
+                if (f.c === 'rgba(255,255,255,.62)' || f.c === 'rgba(214,244,255,.8)') continue;
+                const x0 = f.x - c.x, x1 = f.x + f.w - c.x;
+                const y0 = f.y - c.y, y1 = f.y + f.h - c.y;
+                if (x0 < -sz.w / 2 || x1 > sz.w / 2 || y0 < -sz.h - 1 || y1 > 0) {
+                  bad.push([age, dir, st, now, x0, x1, y0, y1]);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+      return bad.slice(0, 4);
+    })()"""
+    check("모든 방향·행동에서 스프라이트가 자기 상자 안에 머묾", s.get(OVER) == [], str(s.get(OVER)))
+
+    # 클릭 판정(히트박스)도 나이대 크기에 맞는다.
+    hit = s.get("""(()=>{
+      const a = S.makeCitizen({age: 30, x: 600, y: 600, jitter: 0});
+      S.refreshCounts();
+      return {
+        head: !!S.findAt(600, 600 - 28),
+        mid: !!S.findAt(600, 600 - 8),
+        side: !!S.findAt(600 + 13, 600 - 16),
+        below: !!S.findAt(600, 600 + 12),
+        far: !!S.findAt(600 + 40, 600 - 16)
+      };
+    })()""")
+    check("성인 머리·몸통 클릭이 잡힘", hit["head"] is True and hit["mid"] is True, str(hit))
+    check("성인 스프라이트 옆(±13px)도 잡힘", hit["side"] is True, str(hit))
+    check("발 아래·먼 곳은 잡히지 않음", hit["below"] is False and hit["far"] is False, str(hit))
+
+    kid = Sim(seed=7)
+    kid_hit = kid.get("""(()=>{
+      const c = kid = S.makeCitizen({age: 6, x: 600, y: 600, jitter: 0});
+      S.refreshCounts();
+      return {head: !!S.findAt(600, 600 - 18), above: !!S.findAt(600, 600 - 27),
+              side: !!S.findAt(600 + 12, 600 - 10), farSide: !!S.findAt(600 + 16, 600 - 10)};
+    })()""")
+    check("아동은 더 작은 상자(16×21)로 판정", kid_hit["head"] is True and kid_hit["above"] is False and
+          kid_hit["side"] is True and kid_hit["farSide"] is False, str(kid_hit))
+
+    # 겹침 분리: 큰 국민일수록 더 넓게 벌어진다.
+    sep = s.get("""(()=>{
+      const mk = (age) => { const a = S.makeCitizen({age: age, x: 300, y: 300, jitter: 0});
+        const b = S.makeCitizen({age: age, x: 303, y: 300, jitter: 0});
+        S.refreshCounts(); return [a, b]; };
+      S.setPopulation(0);
+      const [a1, b1] = mk(30);
+      S.separate(); S.separate(); S.separate();
+      const adult = Math.hypot(a1.x - b1.x, a1.y - b1.y);
+      S.setPopulation(0);
+      const [a2, b2] = mk(6);
+      S.separate(); S.separate(); S.separate();
+      const child = Math.hypot(a2.x - b2.x, a2.y - b2.y);
+      return {adult: adult, child: child};
+    })()""")
+    check("성인끼리 겹치면 넓게 벌어짐(12px 이상)", sep["adult"] >= 12, str(sep))
+    check("아동끼리는 성인보다 가깝게(작은 몸집)", sep["child"] < sep["adult"], str(sep))
+
+    # 실제 배포 페이지(island_people)에서도 같은 크기로 그린다.
+    p = PeoplePage()
+    page = p.get("""(()=>{
+      const sim = window.WorldGame.people();
+      sim.setPopulation(3);
+      const arr = sim.aliveArr.slice();
+      const g = __mkEl('canvas','pageMeasure').getContext('2d');
+      return arr.map(c => {
+        c.walk.state = 'idle'; c.dir = 'down';
+        g.__fills.length = 0;
+        window.CitizenRenderer.drawOne(g, c, 0, 1);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const f of g.__fills) { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); }
+        const sz = window.CitizenRenderer.sizeForAge(c.age);
+        return {age: c.age, w: x1 - x0, h: y1 - y0, wantW: sz.w, wantH: sz.h};
+      });
+    })()""")
+    check("페이지에서 그린 국민도 나이대 크기와 일치",
+          all(d["w"] == d["wantW"] and d["h"] == d["wantH"] for d in page), str(page))
+    check("island_people.html은 캐시를 피해 citizens.js를 부름",
+          SCRIPT_TAG.search(p.text) is not None and "?v=" in SCRIPT_TAG.search(p.text).group(0), SCRIPT_TAG.search(p.text).group(0))
+
+
 def main():
     test_rules()
     test_immigrants()
@@ -728,6 +877,7 @@ def main():
     test_people_page()
     test_gen_page()
     test_markup()
+    test_sprite_size()
     print()
     print(f"통과 {len(PASSES)} / 실패 {len(FAILS)}")
     for n, d in FAILS:
