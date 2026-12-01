@@ -940,7 +940,7 @@
   }
 
   const CitizenUI = {
-    sim: null, toast: null, panel: null, speed: 1, timer: null, open: false, selected: null,
+    sim: null, toast: null, panel: null, speed: 0, timer: null, open: false, selected: null,
 
     attach: function (opts) {
       opts = opts || {};
