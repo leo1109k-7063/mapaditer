@@ -345,7 +345,7 @@ function refreshPeoplePanel(){
  if(!people.sim)return;
  const sim=people.sim,ws=sim.walkSummary();
  $('pplCount').textContent=sim.aliveCount;
- $('pplMood').textContent=people.paused?'멈촬':'산책 '+ws.walk+' · 쉼 '+ws.rest+' · 이야기 '+ws.chat;
+ $('pplMood').textContent=people.paused?'멈춤':'산책 '+ws.walk+' · 쉼 '+ws.rest+' · 이야기 '+ws.chat;
  const cells=[['산책',ws.walk],['쉬는 중',ws.rest],['두리번',ws.look],['이야기',ws.chat]];
  $('pplStats').innerHTML=cells.map(c=>'<span><b>'+c[1]+'</b>'+c[0]+'</span>').join('');
 }
