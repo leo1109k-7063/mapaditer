@@ -310,10 +310,26 @@
   Sim.prototype.pickSpawn = function () {
     this.buildSpawnPoints();
     const b = this.buckets, r = this.rng();
+    // 동네(구역)가 정해져 있으면 그 안에서 스폰한다 — 사람이 모여 사는 곳
+    if (this.spawnArea) {
+      const area = this.spawnArea;
+      for (let i = 0; i < 24; i++) {
+        const ang = this.rng() * Math.PI * 2, d = Math.sqrt(this.rng()) * area.r;
+        const x = area.x + Math.cos(ang) * d, y = area.y + Math.sin(ang) * d;
+        if (this.canStand(x, y)) return [x, y];
+      }
+    }
     if (b.facility.length && r < 0.6) return pick(this.rng, b.facility);
     if (b.road.length && r < 0.92) return pick(this.rng, b.road);
     if (b.land.length) return pick(this.rng, b.land);
     return pick(this.rng, this.spawnPoints);
+  };
+
+  // 이주민이 도착할 동네를 정한다(반경 px). null이면 맵 전체에서 스폰.
+  Sim.prototype.setSpawnArea = function (center, radius) {
+    if (!center) { this.spawnArea = null; return null; }
+    this.spawnArea = {x: center[0], y: center[1], r: Math.max(this.tile * 2, radius || this.tile * 16)};
+    return this.spawnArea;
   };
 
   Sim.prototype.districtAt = function (x, y) {

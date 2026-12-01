@@ -238,22 +238,40 @@ function setupPeople(){
    tileAt,passable,walkable,seed:20261201,max:window.CitizenSim.MAX_POPULATION});
  const input=$('pplInput');
  const want=input&&input.value!==''?Number(input.value):people.defaultCount;
+ // 사람이 모여 사는 «동네»를 골라 그 근처에서 시작한다(맵 전체에 흔어지면 보이지 않음)
+ const town=pickTownCenter(people.sim);
+ if(town)people.sim.setSpawnArea(town,CONFIG.TILE*20);
  people.sim.setPopulation(want>0?want:people.defaultCount);
  bindPeople();
- centerPlayerOnPeople();
+ centerPlayerOnPeople(town);
  updatePeople(0);
 }
-// 첫 화면이 «사람이 보이는 곳»이 되도록 국민 무리 가까이에서 시작한다.
-function centerPlayerOnPeople(){
+// 마을 중심: 시설(항구·부두·공항·광장) → 도로 → 땅 순으로, 맵 중앙에 가장 가까운 곳
+function pickTownCenter(sim){
+ if(!sim)return null;
+ sim.buildSpawnPoints();
+ const b=sim.buckets||{};
+ const pool=(b.facility&&b.facility.length)?b.facility
+   :((b.road&&b.road.length)?b.road:(b.land||[]));
+ if(!pool.length)return null;
+ const cx=sim.width*sim.tile/2,cy=sim.height*sim.tile/2;
+ let best=null,bd=Infinity;
+ for(const p of pool){const d=(p[0]-cx)*(p[0]-cx)+(p[1]-cy)*(p[1]-cy);if(d<bd){bd=d;best=p}}
+ return best;
+}
+// 첫 화면이 «사람이 모여 있는 곳»이 되도록 국민 무리 근처에서 시작한다.
+function centerPlayerOnPeople(town){
  if(!people.sim)return;
  const arr=people.sim.aliveList();
  if(!arr.length)return;
- let cx=0,cy=0;
- for(const c of arr){cx+=c.x;cy+=c.y}
- cx/=arr.length;cy/=arr.length;
- let best=arr[0],bd=Infinity;
- for(const c of arr){const d=(c.x-cx)*(c.x-cx)+(c.y-cy)*(c.y-cy);if(d<bd){bd=d;best=c}}
- const spot=findSpawnNear(best.x,best.y+CONFIG.TILE*1.5);
+ let cx,cy;
+ if(town){cx=town[0];cy=town[1]}
+ else{
+  cx=0;cy=0;
+  for(const c of arr){cx+=c.x;cy+=c.y}
+  cx/=arr.length;cy/=arr.length;
+ }
+ const spot=findSpawnNear(cx,cy+CONFIG.TILE*1.5);
  player.spawnX=spot[0];player.spawnY=spot[1];
  resetPlayer();
 }

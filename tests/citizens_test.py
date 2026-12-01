@@ -228,6 +228,12 @@ def test_population():
     s.js("S.setPopulation(6)")
     check("가족이 있어도 수를 맞춤(6명)", s.get("S.aliveCount") == 6, str(s.get("S.aliveCount")))
     check("사라진 국민은 표에 남지 않음", s.get("S.tableRows({alive:'all'}).total") == 6, str(s.get("S.tableRows({alive:'all'}).total")))
+    # 동네(스폰 구역) 지정: 이주민이 정한 반경 안에서 도착한다
+    s2 = Sim(seed=17, width=200, height=200)
+    s2.js("S.setSpawnArea([3000,3000], 300); S.addImmigrants(80);")
+    far = s2.get("S.aliveArr.filter(c=>Math.hypot(c.x-3000,c.y-3000)>500).length")
+    check("스폰 구역을 정하면 그 안에서 이주", far == 0, str(far))
+    check("스폰 구역 해제", s2.get("S.setSpawnArea(null)") is None)
 
 
 def test_spawn_rules():
