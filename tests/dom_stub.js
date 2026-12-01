@@ -107,6 +107,25 @@
   globalThis.performance = { now: () => 0 };
   globalThis.requestAnimationFrame = () => 0;
   globalThis.cancelAnimationFrame = () => {};
+  // 타이머: 실제 시간 대신 «테스트가 직접 돌린다»(__runTimers).
+  const timers = new Map();
+  let timerId = 1;
+  globalThis.__timers = timers;
+  globalThis.setTimeout = (fn, ms) => { const id = timerId++; timers.set(id, { fn, ms, repeat: false }); return id; };
+  globalThis.clearTimeout = (id) => { timers.delete(id); };
+  globalThis.setInterval = (fn, ms) => { const id = timerId++; timers.set(id, { fn, ms, repeat: true }); return id; };
+  globalThis.clearInterval = (id) => { timers.delete(id); };
+  globalThis.__runTimers = (times) => {
+    let ran = 0;
+    for (let i = 0; i < (times || 1); i++) {
+      for (const [id, t] of Array.from(timers)) {
+        if (!t.repeat) timers.delete(id);
+        t.fn();
+        ran++;
+      }
+    }
+    return ran;
+  };
   globalThis.alert = msg => { globalThis.__alerts.push(String(msg)); };
   globalThis.confirm = () => true;
   globalThis.prompt = () => null;

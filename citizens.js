@@ -7,10 +7,12 @@
  *
  * 구성
  *   window.CitizenSim      … 순수 시뮬레이션 로직(DOM 없이 동작, 테스트 대상)
+ *                           (이주민 생성·생애주기·산책 이동·표/CSV 내보내기)
  *   window.CitizenRenderer … 맵 위 국민 렌더링(뷰포트 안만 그림)
- *   window.CitizenUI       … 국민 패널(목록·검색·상세·통계)
+ *   (화면별 UI는 island_people.html·people_gen.html이 직접 만든다)
  *
- * island_base.html이 <script src="citizens.js"></script> 로 먼저 불러온다.
+ * island_people.html(국민 이동 맵), people_gen.html(인구 표)이
+ * <script src="citizens.js"></script> 로 먼저 불러온다.
  */
 (function (global) {
   'use strict';
@@ -94,6 +96,27 @@
   const SHIRTS = ['#f7e7a4', '#9ec6e8', '#e8a9a0', '#b9dfae', '#d8b7e6', '#f2c68c', '#a8dcd8', '#e6e0c8', '#c3cfe8'];
   const PANTS = ['#507b99', '#4a4a52', '#6b5a45', '#3f5a48', '#5b4b63', '#7a6a4f'];
 
+  /* ── 0-b. 산책(이동) 규칙 ───────────────────────────────────────
+   * 국민은 «걷기 → 잠깐 멈춰 쉬기/두리번거리기 → 새 목표 잡기»를 반복한다.
+   * 막히면 각도를 조금씩 틀어 부드럽게 우회하고, 1.2초 넘게 못 움직이면 목표를 버린다.
+   * 도로·시설(항구/부두/공항/광장) 쪽 목표를 더 자주 고르고, 가끔 이웃 국민 근처로 모인다. */
+  const WALK = {
+    ADULT_SPEED: 26, CHILD_SPEED: 21, ELDER_SPEED: 18,   // px/s (32px = 1칸)
+    STEP_MAX: 2.2,        // 한 번에 미는 최대 거리(px) — 얇은 벽을 뚫지 않게
+    ARRIVE: 5,            // 목표 도달 판정(px)
+    TARGET_MIN: 2.5, TARGET_MAX: 13,  // 새 목표 거리(칸)
+    ROAD_BIAS: 0.55,      // 도로·시설 쪽 목표를 고를 확률
+    GATHER: 0.17,         // 새 목표를 이웃 국민 근처로 잡을 확률(삼삼오오)
+    CHAT_SEEK: 0.22,      // 도착했을 때 쉬는 국민과 이야기할 확률
+    LOOK_P: 0.45,         // 도착 후 «두리번거리기» 구간(0~LOOK_P)
+    REST_P: 0.80,         // 도착 후 «쉬기» 구간(LOOK_P~REST_P), 나머지는 바로 새 목표
+    REST_TURNS: 1.6,      // 두리번거리는 동안 방향을 바꾸는 빈도(1/s)
+    TURN: [0.5, -0.5, 1.0, -1.0, 1.6, -1.6],   // 우회 각도(rad)
+    STUCK_RESET: 1.2      // 이 시간(s) 동안 못 움직이면 목표를 버림
+  };
+  const ACTIVITY = { walk: '산책 중', rest: '쉬는 중', look: '두리번거리는 중', chat: '이야기 중', idle: '서 있는 중' };
+  const WALK_STATES = ['walk', 'rest', 'look', 'chat', 'idle'];
+
   /* ── 1. 작은 유틸 ─────────────────────────────────────────────── */
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 
@@ -111,6 +134,17 @@
   function rint(rng, a, b) { return a + Math.floor(rng() * (b - a + 1)); }
   function pick(rng, arr) { return arr[Math.floor(rng() * arr.length)]; }
   function chance(rng, p) { return rng() < p; }
+
+  // 국민 한 사람의 산책 상태. 속도는 나이대에 따라 다르고 ±15% 개인차를 둔다.
+  function newWalker(rng, age) {
+    const base = age < TEEN_FROM ? WALK.CHILD_SPEED : age >= RETIRE_AGE ? WALK.ELDER_SPEED : WALK.ADULT_SPEED;
+    return {
+      state: 'idle', t: 0, speed: base * (0.85 + rng() * 0.3),
+      dirX: 0, dirY: 1, target: null, partner: null,
+      blocked: 0, picks: 0, steps: 0, inPlace: true
+    };
+  }
+
   function pickWeighted(rng, pairs) {
     let total = 0;
     for (const p of pairs) total += p[1];
@@ -132,6 +166,9 @@
     return s / arr.length;
   }
   function idHex(n) { return '0x' + n.toString(16).toUpperCase().padStart(4, '0'); }
+  function stageOf(age) {
+    return age < TEEN_FROM ? '아동' : age < ADULT_AGE ? '청소년' : age < RETIRE_AGE ? '성인' : '노년';
+  }
   function fmtMoney(w) {
     const v = Math.round(w);
     if (Math.abs(v) >= 10000) return (v / 10000).toFixed(1).replace(/\.0$/, '') + '억원';
@@ -220,6 +257,10 @@
     this.tile = opts.tile || 32;
     this.tileAt = opts.tileAt || function () { return 0; };
     this.passable = opts.passable || function () { return true; };
+    // 걸을 수 있는 칸(강·바다·산 제외). 넘기지 않으면 passable만 본다.
+    this.walkable = opts.walkable || opts.passable || function () { return true; };
+    this.motion = opts.motion !== false;   // false면 이동 시뮬레이션을 끈다(표 전용)
+    this.seed = opts.seed == null ? 20261201 : opts.seed;
     this.rng = makeRng(opts.seed == null ? 20261201 : opts.seed);
     this.year = 0;
     this.serial = 0;
@@ -294,7 +335,7 @@
     for (let i = 0; i < 8; i++) {
       const x = cx + (this.rng() * 2 - 1) * r;
       const y = cy + (this.rng() * 2 - 1) * r;
-      if (x > T && y > T && x < this.width * T - T && y < this.height * T - T && this.passable(x, y)) return [x, y];
+      if (x > T && y > T && x < this.width * T - T && y < this.height * T - T && this.walkable(x, y)) return [x, y];
     }
     return [cx, cy];
   };
@@ -366,7 +407,9 @@
         shirt: pick(rng, SHIRTS),
         pants: pick(rng, PANTS)
       },
-      x: 0, y: 0
+      x: 0, y: 0,
+      dir: 'down', phase: 0, moving: false,
+      walk: newWalker(rng, age)
     };
     const base = (spec.x != null && spec.y != null) ? [spec.x, spec.y] : this.pickSpawn();
     const jitter = spec.jitter == null ? this.tile * 0.45 : spec.jitter;
@@ -450,8 +493,9 @@
     const code = chance(rng, 0.03) ? pick(rng, JOB_CODES) : c.aptitude;
     const ceiling = this.maxTierForIQ(c.iq);
     let tier = clamp(5 + Math.floor((100 - c.iq) / 12) + rint(rng, 0, 1), 1, 5);
-    if (tier < ceiling) tier = ceiling;
-    tier = clamp(tier, ceiling, 5);
+    // IQ 상한(ceiling)보다 높은 자리로 바로 가지는 않는다(한 급 낮게 시작 → 승진 여지)
+    if (tier > ceiling + 1) tier = ceiling + 1;
+    tier = clamp(tier, 1, 5);
     c.job = {code: code, tier: tier, title: JOBS[code].titles[5 - tier], since: this.year};
     if (c.wealth === 0) c.wealth = rint(rng, 200, 2600) + (5 - tier) * 1800;
     if (!c.politics) {
@@ -833,6 +877,104 @@
     };
   };
 
+  /* ── 4-5-b. 표(people_gen)용 행 데이터 ────────────────────────── */
+  Sim.prototype.tableRow = function (c) {
+    const spouse = c.spouse ? this.byId[c.spouse] : null;
+    return {
+      id: c.id, index: c.index, name: c.clanShort + ' ' + c.given, clan: c.clan, given: c.given,
+      age: c.age, stage: stageOf(c.age),
+      sex: SEX_LABEL[c.sex], sexKey: c.sex,
+      gender: (c.trans ? '트랜스 ' : '') + GENDER_LABEL[c.gender], orient: ORIENT_LABEL[c.orientation],
+      statusKey: c.status, status: c.subclass,
+      job: c.job ? (JOBS[c.job.code].label + ' · ' + c.job.title) : (c.retired ? '은퇴' : (c.student ? '유학생' : '무직')),
+      jobCode: c.job ? c.job.code : '', jobTier: c.job ? c.job.tier : 0,
+      iq: Math.round(c.iq), health: Math.round(c.health),
+      wealth: Math.round(c.wealth), wealthText: fmtMoney(c.wealth),
+      residence: c.residenceYears, origin: c.origin,
+      spouse: spouse ? spouse.clanShort + ' ' + spouse.given : '', spouseId: c.spouse || '',
+      children: c.children.length,
+      marriage: { single: '미혼', married: '기혼', divorced: '이혼', widowed: '사별' }[c.spouseStatus] || '미혼',
+      alive: c.alive,
+      state: c.alive ? '생존' : (c.deathCause === '병사' ? '병사' : '노화 사망'),
+      deathYear: c.deathYear, deathCause: c.deathCause,
+      activity: this.activityOf(c)
+    };
+  };
+
+  const SORTS = {
+    id: (a, b) => a.index - b.index,
+    name: (a, b) => (a.clan + a.given).localeCompare(b.clan + b.given),
+    age: (a, b) => a.age - b.age,
+    iq: (a, b) => a.iq - b.iq,
+    health: (a, b) => a.health - b.health,
+    wealth: (a, b) => a.wealth - b.wealth,
+    residence: (a, b) => a.residence - b.residence,
+    children: (a, b) => a.children - b.children
+  };
+
+  Sim.prototype.tableRows = function (opts) {
+    opts = opts || {};
+    const q = String(opts.query || '').trim().toLowerCase();
+    const aliveFilter = opts.alive || 'alive';
+    const status = opts.status || 'all';
+    const sex = opts.sex || 'all';
+    const rows = [];
+    for (let i = 0; i < this.citizens.length; i++) {
+      const c = this.citizens[i];
+      if (c.departed) continue;
+      if (aliveFilter === 'alive' && !c.alive) continue;
+      if (aliveFilter === 'dead' && c.alive) continue;
+      if (status !== 'all' && c.status !== status) continue;
+      if (sex !== 'all' && c.sex !== sex) continue;
+      if (q) {
+        const hay = (c.id + ' ' + c.clan + ' ' + c.given + ' ' + (c.job ? JOBS[c.job.code].label + ' ' + c.job.title : '')).toLowerCase();
+        if (hay.indexOf(q) < 0) continue;
+      }
+      rows.push(this.tableRow(c));
+    }
+    const cmp = SORTS[opts.sort] || SORTS.id;
+    const dir = opts.dir === 'desc' ? -1 : 1;
+    rows.sort((a, b) => cmp(a, b) * dir);
+    const total = rows.length;
+    const offset = Math.max(0, Math.floor(opts.offset || 0));
+    const limit = opts.limit == null ? total : Math.max(0, Math.floor(opts.limit));
+    return { total: total, offset: offset, rows: rows.slice(offset, offset + limit) };
+  };
+
+  Sim.prototype.allRows = function (opts) {
+    return this.tableRows(Object.assign({ alive: 'all', status: 'all', sex: 'all', query: '' }, opts || {})).rows;
+  };
+
+  const CSV_COLUMNS = [
+    ['id', 'ID'], ['name', '가문·이름'], ['age', '나이'], ['stage', '단계'],
+    ['sex', '성별'], ['gender', '정체성'], ['orient', '취향'], ['status', '계급'],
+    ['job', '직업'], ['jobTier', '직급'], ['iq', 'IQ'], ['health', '건강'],
+    ['wealth', '자산(만원)'], ['residence', '거주연수'], ['marriage', '혼인'],
+    ['spouse', '배우자'], ['children', '자녀'], ['origin', '출신지'], ['state', '상태'],
+    ['deathYear', '사망연도'], ['deathCause', '사망원인']
+  ];
+
+  Sim.prototype.toCSV = function (opts) {
+    const rows = this.allRows(opts);
+    const esc = (v) => {
+      const s = v == null ? '' : String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const lines = [CSV_COLUMNS.map((c) => c[1]).join(',')];
+    for (let i = 0; i < rows.length; i++) {
+      lines.push(CSV_COLUMNS.map((c) => esc(rows[i][c[0]])).join(','));
+    }
+    return lines.join('\n');
+  };
+
+  Sim.prototype.toJSON = function (opts) {
+    return JSON.stringify({
+      year: this.year, alive: this.aliveCount, cap: this.max,
+      stats: Object.assign({}, this.stats),
+      citizens: this.allRows(opts)
+    }, null, 2);
+  };
+
   Sim.prototype.queryVisible = function (x0, y0, x1, y1) {
     const out = [];
     const arr = this.aliveList();
@@ -854,6 +996,312 @@
       if (d < bestD) { bestD = d; best = c; }
     }
     return best;
+  };
+
+  /* ── 4-6. 이동(산책) 시뮬레이션 ───────────────────────────────
+   * 프레임마다 Sim.step(dt)를 부르면 국민이 «걷기/쉬기/두리번/이야기»를
+   * 오가며 맵을 돌아다닌다. 500명까지도 프레임당 비용이 작도록
+   * 목표 선택은 표본 추출, 충돌 회피는 작은 격자로 처리한다. */
+  Sim.prototype.terrainCodeAt = function (x, y) {
+    try { return this.tileAt(x, y); } catch (e) { return 0; }
+  };
+
+  // 이 칸이 «걸을 수 있는» 곳인지(물·산 제외)
+  Sim.prototype.canStand = function (x, y) {
+    if (!(x >= 0 && y >= 0 && x <= this.width * this.tile && y <= this.height * this.tile)) return false;
+    return !!this.walkable(x, y);
+  };
+
+  // 목표를 잡을 때 «사람이 다니는» 칸(도로·부두·항구·공항·광장)인지
+  Sim.prototype.isStreet = function (x, y) {
+    const c = this.terrainCodeAt(x, y);
+    return c === 8 || c === 81 || c === 82 || c === 51 || c === 5 || c === 6 || c === 4;
+  };
+
+  Sim.prototype.faceRandom = function (c) {
+    const a = this.rng() * Math.PI * 2;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    c.walk.dirX = dx; c.walk.dirY = dy;
+    c.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+  };
+
+  Sim.prototype.faceTowards = function (c, other) {
+    const dx = other.x - c.x, dy = other.y - c.y, len = Math.hypot(dx, dy) || 1;
+    c.walk.dirX = dx / len; c.walk.dirY = dy / len;
+    c.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+  };
+
+  // 새 목표: 가깝고 걸을 수 있는 곳. 도로 쪽을 선호하고, 가끔 이웃 국민 근처로 간다.
+  Sim.prototype.pickWalkTarget = function (c) {
+    const rng = this.rng, T = this.tile, w = this.width * T, h = this.height * T;
+    if (chance(rng, WALK.GATHER)) {
+      const arr = this.aliveList();
+      if (arr.length > 1) {
+        // «모이는 길»: 이미 쉬고 있는 사람 곁을 우선 고른다(삼삼오오).
+        const buddy = this.nearResting(c, T * 18);
+        const other = buddy || arr[Math.floor(rng() * arr.length)];
+        if (other !== c && Math.abs(other.x - c.x) < T * 18 && Math.abs(other.y - c.y) < T * 18) {
+          const spot = this.freeSpot(other.x, other.y, T * 1.4);
+          if (this.canStand(spot[0], spot[1])) return [spot[0], spot[1]];
+        }
+      }
+    }
+    const wantStreet = chance(rng, WALK.ROAD_BIAS);
+    // 도로·시설을 고를 때는 맵 전역의 도로 목록에서 «가까운 곳»을 찾아간다.
+    if (wantStreet) {
+      this.buildSpawnPoints();
+      const b = this.buckets || {facility: [], road: []};
+      const pool = (b.facility.length ? b.facility : []).concat(b.road || []);
+      if (pool.length) {
+        let best = null, bd = Infinity;
+        const tries = Math.min(26, pool.length);
+        for (let i = 0; i < tries; i++) {
+          const p = pool[Math.floor(rng() * pool.length)];
+          const d = Math.hypot(p[0] - c.x, p[1] - c.y);
+          if (d > T * 1.5 && d < T * 16 && d < bd) { bd = d; best = p; }
+        }
+        if (best) return [best[0], best[1]];
+      }
+    }
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 10; i++) {
+      const dist = (WALK.TARGET_MIN + rng() * (WALK.TARGET_MAX - WALK.TARGET_MIN)) * T;
+      const ang = rng() * Math.PI * 2;
+      const x = c.x + Math.cos(ang) * dist, y = c.y + Math.sin(ang) * dist;
+      if (x < T || y < T || x > w - T || y > h - T) continue;
+      if (!this.canStand(x, y)) continue;
+      const street = this.isStreet(x, y);
+      const score = (street === wantStreet ? 1.2 : 0) - Math.abs(dist - T * 7) / (T * 9) + rng() * 0.6;
+      if (score > bestScore) { bestScore = score; best = [x, y]; }
+    }
+    if (best) return best;
+    // 좁은 맵·막다른 곳: 가까운 반경에서 한 번 더
+    for (let r = 1; r <= 4 && !best; r++) {
+      for (let i = 0; i < 8; i++) {
+        const ang = rng() * Math.PI * 2;
+        const x = c.x + Math.cos(ang) * T * r, y = c.y + Math.sin(ang) * T * r;
+        if (this.canStand(x, y)) { best = [x, y]; break; }
+      }
+    }
+    return best;
+  };
+
+  // 걷기 시작: 목표와 «이번에 걸을 시간»을 정한다. 갈 곳이 없으면 false.
+  Sim.prototype.startWalk = function (c) {
+    const wk = c.walk || (c.walk = newWalker(this.rng, c.age));
+    const target = this.pickWalkTarget(c);
+    if (!target) { wk.state = 'rest'; wk.t = 1.5 + this.rng() * 2; return false; }
+    wk.target = target;
+    wk.state = 'walk';
+    wk.picks++;
+    const dist = Math.hypot(target[0] - c.x, target[1] - c.y);
+    wk.t = clamp(dist / Math.max(6, wk.speed) * (1.2 + this.rng() * 0.7), 1.0, 28);
+    return true;
+  };
+
+  // 한 번 미는 시도. 걸을 수 있으면 이동하고 true.
+  Sim.prototype.tryWalk = function (c, nx, ny, len) {
+    const x = c.x + nx * len, y = c.y + ny * len;
+    if (!this.canStand(x, y)) return false;
+    c.x = x; c.y = y;
+    c.dir = Math.abs(nx) > Math.abs(ny) ? (nx < 0 ? 'left' : 'right') : (ny < 0 ? 'up' : 'down');
+    c.walk.dirX = nx; c.walk.dirY = ny;
+    c.walk.steps++;
+    return true;
+  };
+
+  // 목표에 닿았(거나 시간이 다 됐)을 때: 쉬기 / 두리번 / 이야기 / 새 목표
+  Sim.prototype.arrive = function (c) {
+    const wk = c.walk, rng = this.rng;
+    wk.target = null;
+    if (chance(rng, WALK.CHAT_SEEK)) {
+      const other = this.nearResting(c, this.tile * 2.4);
+      if (other) {
+        wk.state = 'chat'; wk.partner = other.id; wk.t = 1.4 + rng() * 3.0;
+        this.faceTowards(c, other);
+        return;
+      }
+    }
+    const roll = rng();
+    if (roll < WALK.LOOK_P) { wk.state = 'look'; wk.t = 0.6 + rng() * 1.8; this.faceRandom(c); }
+    else if (roll < WALK.REST_P) { wk.state = 'rest'; wk.t = 1.8 + rng() * 4.6; this.faceRandom(c); }
+    else if (!this.startWalk(c)) { wk.state = 'rest'; wk.t = 1.6 + rng() * 2; }
+  };
+
+  // 가까이서 쉬고 있는 국민 찾기(삼삼오오 모임·이야기 상대)
+  Sim.prototype.nearResting = function (c, radius) {
+    const arr = this.aliveList();
+    if (arr.length < 2) return null;
+    const tries = Math.min(20, arr.length);
+    for (let i = 0; i < tries; i++) {
+      const o = arr[Math.floor(this.rng() * arr.length)];
+      if (o === c || !o.walk) continue;
+      const st = o.walk.state;
+      if (st !== 'rest' && st !== 'look' && st !== 'chat' && st !== 'idle') continue;
+      if (Math.abs(o.x - c.x) < radius && Math.abs(o.y - c.y) < radius) return o;
+    }
+    return null;
+  };
+
+  Sim.prototype.stepCitizen = function (c, d) {
+    const wk = c.walk || (c.walk = newWalker(this.rng, c.age));
+    wk.t -= d;
+    if (wk.state === 'walk') {
+      const target = wk.target;
+      if (!target) { if (!this.startWalk(c)) return; }
+      else {
+        const dx = target[0] - c.x, dy = target[1] - c.y, len = Math.hypot(dx, dy);
+        if (len <= WALK.ARRIVE || wk.t <= 0) { this.arrive(c); }
+        else {
+          const stepLen = Math.min(len, wk.speed * d, WALK.STEP_MAX * Math.max(1, d * 60));
+          const nx = dx / len, ny = dy / len;
+          let moved = this.tryWalk(c, nx, ny, stepLen);
+          if (!moved) {
+            // 막혔다: 각도를 조금씩 틀어 «부드럽게 우회»한다.
+            for (let k = 0; k < WALK.TURN.length && !moved; k++) {
+              const a = WALK.TURN[k], cs = Math.cos(a), sn = Math.sin(a);
+              moved = this.tryWalk(c, nx * cs - ny * sn, nx * sn + ny * cs, stepLen);
+            }
+          }
+          if (moved) wk.blocked = Math.max(0, wk.blocked - d);
+          else {
+            wk.blocked += d;
+            if (wk.blocked >= WALK.STUCK_RESET) {
+              wk.target = null; wk.blocked = 0;
+              wk.state = 'look'; wk.t = 0.6 + this.rng() * 1.4;
+              this.faceRandom(c);
+            }
+          }
+        }
+      }
+    } else if (wk.state === 'rest') {
+      if (wk.t <= 0 && !this.startWalk(c)) { wk.state = 'look'; wk.t = 0.8; }
+    } else if (wk.state === 'look') {
+      if (wk.t <= 0) { if (!this.startWalk(c)) { wk.state = 'rest'; wk.t = 1.8; } }
+      else if (this.rng() < WALK.REST_TURNS * d) this.faceRandom(c);
+    } else if (wk.state === 'chat') {
+      const partner = wk.partner ? this.byId[wk.partner] : null;
+      if (!partner || !partner.alive) { wk.partner = null; wk.state = 'look'; wk.t = 0.7; }
+      else {
+        this.faceTowards(c, partner);
+        if (wk.t <= 0) { wk.partner = null; wk.state = 'look'; wk.t = 0.5 + this.rng() * 1.0; }
+      }
+    } else {  // idle → 곷 바로 걷기 시작한다(도착 직후 잠깐 서 있는 정도)
+      if (wk.t <= 0) { if (!this.startWalk(c)) { wk.state = 'rest'; wk.t = 0.8 + this.rng() * 2.0; } }
+    }
+    wk.inPlace = wk.state !== 'walk';
+    c.moving = wk.state === 'walk';
+    c.phase = c.moving ? (c.phase + d * (wk.speed / 5.2)) % 120 : 0;
+  };
+
+  // 겹친 국민을 살짝 밀어내 서로 통과하지 않게 한다(작은 격자 사용).
+  Sim.prototype.separate = function () {
+    const arr = this.aliveList();
+    if (arr.length < 2) return;
+    const cell = 20, grid = Object.create(null);
+    for (let i = 0; i < arr.length; i++) {
+      const c = arr[i];
+      const k = (Math.floor(c.x / cell)) + ',' + (Math.floor(c.y / cell));
+      (grid[k] || (grid[k] = [])).push(c);
+    }
+    for (let i = 0; i < arr.length; i++) {
+      const c = arr[i];
+      const list = grid[(Math.floor(c.x / cell)) + ',' + (Math.floor(c.y / cell))];
+      if (!list || list.length < 2) continue;
+      for (let j = 0; j < list.length; j++) {
+        const o = list[j];
+        if (o === c) continue;
+        const dx = c.x - o.x, dy = c.y - o.y, d2 = dx * dx + dy * dy;
+        if (d2 > 49) continue;
+        if (d2 < 0.04) {
+          const jx = c.x + (this.rng() - 0.5) * 0.8, jy = c.y + (this.rng() - 0.5) * 0.8;
+          if (this.canStand(jx, jy)) { c.x = jx; c.y = jy; }
+          continue;
+        }
+        const dist = Math.sqrt(d2), push = (7 - dist) * 0.3;
+        const nx = c.x + dx / dist * push, ny = c.y + dy / dist * push;
+        if (this.canStand(nx, ny)) { c.x = nx; c.y = ny; }
+      }
+    }
+  };
+
+  // 프레임마다 호출: 이동 1틱(초 단위 dt)
+  Sim.prototype.step = function (dt) {
+    if (!this.motion) return 0;
+    const d = Math.min(Math.max(0, Number(dt) || 0), 0.12);
+    if (d <= 0) return 0;
+    const arr = this.aliveList();
+    for (let i = 0; i < arr.length; i++) if (arr[i].alive) this.stepCitizen(arr[i], d);
+    this.separate();
+    this.walkFrame = (this.walkFrame || 0) + 1;
+    return arr.length;
+  };
+
+  // 지금 행동을 우리말로
+  Sim.prototype.activityOf = function (c) {
+    if (!c) return '서 있는 중';
+    const wk = c.walk;
+    if (!wk) return '서 있는 중';
+    if (c.age < TEEN_FROM) {
+      if (wk.state === 'walk') return '뛰어노는 중';
+      if (wk.state === 'chat') return '친구와 노는 중';
+    }
+    if (wk.state === 'chat') return '이야기 중';
+    return ACTIVITY[wk.state] || '서 있는 중';
+  };
+
+  // 행동 분포(테스트·패널 표시용)
+  Sim.prototype.walkSummary = function () {
+    const out = { walk: 0, rest: 0, look: 0, chat: 0, idle: 0, total: 0 };
+    const arr = this.aliveList();
+    for (let i = 0; i < arr.length; i++) {
+      const st = (arr[i].walk && arr[i].walk.state) || 'idle';
+      out[st] = (out[st] || 0) + 1;
+      out.total++;
+    }
+    return out;
+  };
+
+  /* ── 4-7. 인구수 맞추기(정해진 수의 국민) ───────────────────── */
+  Sim.prototype.removeCitizens = function (n) {
+    let removed = 0;
+    const want = Math.max(0, Math.floor(n || 0));
+    // 가족 관계가 적은 사람부터 내보낸다(기록 훼손 최소화)
+    for (let i = this.citizens.length - 1; i >= 0 && removed < want; i--) {
+      const c = this.citizens[i];
+      if (!c.alive || c.spouse || c.children.length) continue;
+      c.alive = false; c.deathYear = null; c.deathCause = null; c.departed = true;
+      this.citizens.splice(i, 1);
+      delete this.byId[c.id];
+      removed++;
+    }
+    // 가족이 있어도 수를 맞추기 위해 마지막 사람까지 (관계 정리)
+    for (let i = this.citizens.length - 1; i >= 0 && removed < want; i--) {
+      const c = this.citizens[i];
+      if (!c.alive) continue;
+      const sp = c.spouse ? this.byId[c.spouse] : null;
+      if (sp) { sp.spouse = null; sp.spouseStatus = 'single'; sp.lastSpouse = c.id; }
+      for (const pid of c.parents) { const p = this.byId[pid]; if (p) p.children = p.children.filter((id) => id !== c.id); }
+      c.alive = false; c.deathYear = null; c.deathCause = null; c.departed = true;
+      this.citizens.splice(i, 1);
+      delete this.byId[c.id];
+      removed++;
+    }
+    this.refreshCounts();
+    return removed;
+  };
+
+  Sim.prototype.setPopulation = function (n) {
+    const target = clamp(Math.floor(Number(n) || 0), 0, this.max);
+    if (target > this.aliveCount) this.addImmigrants(target - this.aliveCount);
+    else if (target < this.aliveCount) this.removeCitizens(this.aliveCount - target);
+    this.refreshCounts();
+    return { requested: target, alive: this.aliveCount, cap: this.max };
+  };
+
+  Sim.prototype.setMotion = function (on) {
+    this.motion = !!on;
+    return this.motion;
   };
 
   Sim.prototype.reset = function () {
@@ -888,6 +1336,7 @@
         const c = sim.byId[selected];
         if (c && c.alive) CitizenRenderer.drawMarker(g, c, now);
       }
+      CitizenRenderer.drawLabel(g, sim, view, now);
       return list.length;
     },
     drawMarker: function (g, c, now) {
@@ -900,280 +1349,89 @@
       g.restore();
     },
     drawOne: function (g, c, now, zoom) {
-      const scale = c.age < TEEN_FROM ? 0.62 : c.age < ADULT_AGE ? 0.8 : 1;
-      const bob = Math.sin(((now || 0) / 620) + (c.index % 17)) > 0.6 ? 0 : 1;
+      const age = c.age;
+      const s = age < TEEN_FROM ? 0.66 : age < ADULT_AGE ? 0.82 : 1;
+      const wk = c.walk || {};
+      const walking = wk.state === 'walk';
+      const step = walking ? Math.sin((c.phase || 0) * 1.55) : 0;      // -1..1
+      const bob = walking ? (Math.abs(step) > 0.45 ? 1 : 0)
+        : (wk.state === 'rest' ? (Math.sin(((now || 0) / 780) + c.index) > 0.5 ? 1 : 0) : 0);
       const x = Math.round(c.x), y = Math.round(c.y) - bob;
-      const L = c.look;
+      const L = c.look, dir = c.dir || 'down';
+      const swing = Math.round(step * 2);
       g.fillStyle = 'rgba(12,30,20,.28)';
-      g.fillRect(x - 4, y - 1, 8, 3);
-      // 다리
+      g.fillRect(x - 4 * s, y - 1, 8 * s, 3);
+      // 다리: 걸을 때 앞뒤로 번갈아
       g.fillStyle = L.pants;
-      g.fillRect(x - 3, y - 6 * scale, 2, 5 * scale);
-      g.fillRect(x + 1, y - 6 * scale, 2, 5 * scale);
+      g.fillRect(x - 3 * s, y - 6 * s, 2 * s, 5 * s + Math.max(0, -swing));
+      g.fillRect(x + 1 * s, y - 6 * s, 2 * s, 5 * s + Math.max(0, swing));
       // 몸통
       g.fillStyle = L.shirt;
-      g.fillRect(x - 4, y - 12 * scale, 8, 7 * scale);
+      g.fillRect(x - 4 * s, y - 12 * s, 8 * s, 7 * s);
+      g.fillStyle = 'rgba(0,0,0,.12)';
+      g.fillRect(x - 4 * s, y - 6.4 * s, 8 * s, 1.2 * s);
+      // 팔: 다리와 반대로 흔든다
+      g.fillStyle = L.shirt;
+      g.fillRect(x - 5.4 * s, y - 11 * s + swing, 1.8 * s, 4.4 * s);
+      g.fillRect(x + 3.6 * s, y - 11 * s - swing, 1.8 * s, 4.4 * s);
       // 머리
       g.fillStyle = L.skin;
-      g.fillRect(x - 3, y - 18 * scale, 7, 6 * scale);
-      // 머리카락
+      g.fillRect(x - 3 * s, y - 18 * s, 7 * s, 6 * s);
+      // 머리카락(방향에 따라 앞머리 위치가 바뀐다)
       g.fillStyle = L.hair;
-      g.fillRect(x - 3, y - 19 * scale, 7, 2.6 * scale);
-      g.fillRect(x - 4, y - 18 * scale, 1.6, 3.4 * scale);
+      g.fillRect(x - 3 * s, y - 19 * s, 7 * s, 2.4 * s);
+      g.fillRect(x - (dir === 'left' ? 4.2 : 3) * s, y - 18 * s, 1.6 * s, 3.4 * s);
+      if (dir === 'up') g.fillRect(x - 3 * s, y - 18 * s, 7 * s, 4.6 * s);
       // 눈(가까이 볼 때만)
-      if (zoom >= 1.5) {
+      if (zoom >= 1.5 && dir !== 'up') {
         g.fillStyle = '#2b2b30';
-        g.fillRect(x - 2, y - 16 * scale, 1, 1.4);
-        g.fillRect(x + 1.4, y - 16 * scale, 1, 1.4);
+        const ex = dir === 'left' ? -2.2 : dir === 'right' ? -0.6 : -2;
+        g.fillRect(x + ex * s, y - 16 * s, 1, 1.4);
+        g.fillRect(x + (ex + 3.4) * s, y - 16 * s, 1, 1.4);
       }
+      // 행동 표시: 쉬는 중 · 이야기 중
+      if (wk.state === 'rest' && Math.sin(((now || 0) / 620) + c.index) > 0.2) {
+        g.fillStyle = 'rgba(255,255,255,.62)';
+        g.fillRect(x + 4 * s, y - 22 * s, 2, 2);
+        g.fillRect(x + 6.5 * s, y - 25 * s, 3, 2);
+      } else if (wk.state === 'chat') {
+        g.fillStyle = 'rgba(214,244,255,.8)';
+        g.fillRect(x - 2 * s, y - 23 * s, 7 * s, 3);
+        g.fillRect(x + 6 * s, y - 20.5 * s, 4, 2);
+      }
+    },
+
+    // 선택한 국민의 말풍선(화면 크기 고정). label = {id, lines:[...]}
+    label: null,
+    drawLabel: function (g, sim, view, now) {
+      const spec = CitizenRenderer.label;
+      if (!spec || !spec.id || !sim) return;
+      const c = sim.byId[spec.id];
+      if (!c || !c.alive) return;
+      const lines = (spec.lines || []).slice(0, 4);
+      if (!lines.length) return;
+      const z = Math.max(0.35, (view && view.zoom) || 1);
+      g.save();
+      g.translate(c.x, c.y - 30);
+      g.scale(1 / z, 1 / z);
+      g.font = '600 11px system-ui, sans-serif';
+      let w = 0;
+      for (let i = 0; i < lines.length; i++) w = Math.max(w, String(lines[i]).length * 6.2);
+      w = Math.min(220, w + 14);
+      const h = lines.length * 14 + 8;
+      g.fillStyle = 'rgba(8,26,20,.92)';
+      g.fillRect(-w / 2, -h - 6, w, h);
+      g.fillStyle = 'rgba(8,26,20,.92)';
+      g.fillRect(-4, -7, 8, 5);
+      g.fillStyle = '#eafff3';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (let i = 0; i < lines.length; i++) {
+        g.fillText(String(lines[i]), 0, -h - 6 + 11 + i * 14, w - 8);
+      }
+      g.restore();
     },
     selectedId: null
-  };
-
-  /* ── 6. UI 패널 ─────────────────────────────────────────────── */
-  const SPEEDS = [{label: '1×', ms: 1100}, {label: '2×', ms: 550}, {label: '4×', ms: 260}];
-
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
-      return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[m];
-    });
-  }
-
-  const CitizenUI = {
-    sim: null, toast: null, panel: null, speed: 0, timer: null, open: false, selected: null,
-
-    attach: function (opts) {
-      opts = opts || {};
-      this.sim = opts.sim || null;
-      this.toast = opts.toast || function () {};
-      this.timer && clearInterval(this.timer);
-      this.timer = null;
-      this.selected = null;
-      CitizenRenderer.selectedId = null;
-      const d = (typeof document !== 'undefined') ? document : null;
-      this.panel = d ? d.getElementById('civPanel') : null;
-      this.open = !(d && d.body && d.body.classList && d.body.classList.contains('mobile'));
-      if (this.panel) this.panel.classList.toggle('collapsed', !this.open);
-      const headBtn = d ? d.getElementById('civBtn') : null;
-      if (headBtn) headBtn.setAttribute('aria-pressed', String(this.open));
-      const toggleBtn = d ? d.getElementById('civToggle') : null;
-      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(this.open));
-      this.bind();
-      this.refresh();
-      return this;
-    },
-
-    el: function (id) {
-      return (typeof document !== 'undefined') ? document.getElementById(id) : null;
-    },
-
-    bind: function () {
-      const ui = this;
-      const byId = (id) => ui.el(id);
-      const addBtn = byId('civAdd');
-      if (addBtn) addBtn.onclick = function (ev) {
-        const t = ev.target.closest ? ev.target.closest('[data-add]') : ev.target;
-        const n = Number((t && t.getAttribute && t.getAttribute('data-add')) || 0);
-        if (n > 0) ui.addImmigrants(n);
-      };
-      const autoBtn = byId('civAuto');
-      if (autoBtn) autoBtn.onclick = function () {
-        if (!ui.sim) return;
-        const on = ui.sim.setAutoImmigration(!ui.sim.autoImmigration);
-        autoBtn.setAttribute('aria-pressed', String(on));
-        autoBtn.textContent = on ? '자동 이주 ●' : '자동 이주';
-        ui.toast(on ? '매년 이주민이 조금씩 들어옵니다.' : '자동 이주를 껐습니다.');
-        ui.refresh();
-      };
-      const nextBtn = byId('civNext');
-      if (nextBtn) nextBtn.onclick = function () { ui.step(); };
-      const playBtn = byId('civPlay');
-      if (playBtn) playBtn.onclick = function () { ui.togglePlay(); };
-      const speedBtn = byId('civSpeed');
-      if (speedBtn) speedBtn.onclick = function () {
-        ui.speed = (ui.speed + 1) % SPEEDS.length;
-        speedBtn.textContent = SPEEDS[ui.speed].label;
-        if (ui.timer) { ui.togglePlay(); ui.togglePlay(); }
-      };
-      const resetBtn = byId('civReset');
-      if (resetBtn) resetBtn.onclick = function () {
-        if (!ui.sim) return;
-        ui.sim.reset();
-        ui.selected = null;
-        CitizenRenderer.selectedId = null;
-        ui.refresh();
-        ui.toast('국민 기록을 초기화했습니다.');
-      };
-      const toggle = byId('civToggle');
-      if (toggle) toggle.onclick = function () { ui.setOpen(!ui.open); };
-      const closeDetail = () => { ui.selected = null; CitizenRenderer.selectedId = null; ui.refresh(); };
-      const detail = byId('civDetail');
-      if (detail) detail.onclick = function (ev) {
-        const t = ev.target.closest ? ev.target.closest('[data-close]') : null;
-        if (t) closeDetail();
-      };
-      const list = byId('civList');
-      if (list) list.onclick = function (ev) {
-        const row = ev.target.closest ? ev.target.closest('[data-id]') : null;
-        if (!row) return;
-        ui.select(row.getAttribute('data-id'));
-      };
-      const search = byId('civSearch');
-      if (search) search.oninput = function () { ui.renderList(); };
-      const filter = byId('civFilter');
-      if (filter) filter.onchange = function () { ui.renderList(); };
-      const log = byId('civLog');
-      if (log) log.onclick = function (ev) {
-        const row = ev.target.closest ? ev.target.closest('[data-id]') : null;
-        if (row) ui.select(row.getAttribute('data-id'));
-      };
-    },
-
-    setOpen: function (open) {
-      this.open = !!open;
-      if (this.panel) this.panel.classList.toggle('collapsed', !this.open);
-      const toggle = this.el('civToggle');
-      if (toggle) toggle.setAttribute('aria-expanded', String(this.open));
-      const btn = this.el('civBtn');
-      if (btn) btn.setAttribute('aria-pressed', String(this.open));
-      if (this.open) this.refresh();
-    },
-
-    addImmigrants: function (n) {
-      if (!this.sim) return;
-      const res = this.sim.addImmigrants(n);
-      if (res.added === 0) this.toast('생존 인구가 상한 ' + res.cap + '명에 도달했습니다.');
-      else if (res.blocked > 0) this.toast(res.added + '명 이주 · 상한 ' + res.cap + '명이라 ' + res.blocked + '명은 들어오지 못했습니다.');
-      else this.toast(res.added + '명이 이주해 왔습니다. (' + res.alive + ' / ' + res.cap + ')');
-      this.refresh();
-    },
-
-    step: function () {
-      if (!this.sim) return;
-      const r = this.sim.advanceYear();
-      if (this.toast && this.open === false) this.toast(r.year + '년차 · ' + r.alive + '명');
-      this.refresh();
-    },
-
-    togglePlay: function () {
-      const btn = this.el('civPlay');
-      if (this.timer) {
-        clearInterval(this.timer);
-        this.timer = null;
-        if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.textContent = '▶ 자동'; }
-        return;
-      }
-      if (!this.sim) return;
-      const ui = this;
-      this.timer = setInterval(function () { ui.step(); }, SPEEDS[ui.speed].ms);
-      if (btn) { btn.setAttribute('aria-pressed', 'true'); btn.textContent = '⏸ 일시정지'; }
-    },
-
-    select: function (id) {
-      this.selected = id;
-      CitizenRenderer.selectedId = id;
-      this.refresh();
-      const d = this.el('civDetail');
-      if (d && d.scrollIntoView) d.scrollIntoView({block: 'nearest'});
-    },
-
-    refresh: function () {
-      if (!this.sim) return;
-      const s = this.el('civPop');
-      if (s) s.textContent = this.sim.aliveCount;
-      const cap = this.el('civCap');
-      if (cap) cap.textContent = this.sim.aliveCount >= this.sim.max ? '상한 도달 · 추가 이주·출산이 막힙니다' : '';
-      const y = this.el('civYear');
-      if (y) y.textContent = this.sim.year + '년차';
-      this.renderStats();
-      this.renderList();
-      this.renderDetail();
-      this.renderLog();
-    },
-
-    renderStats: function () {
-      const el = this.el('civStats');
-      if (!el || !this.sim) return;
-      const st = this.sim.stats;
-      const cells = [
-        ['출생', st.born], ['이주', st.immigrated], ['결혼', st.married], ['이혼', st.divorced],
-        ['병사', st.illnessDeath], ['노화', st.oldAgeDeath], ['은퇴', st.retired], ['전환', st.transitioned]
-      ];
-      el.innerHTML = cells.map(function (c) {
-        return '<span><b>' + c[1] + '</b>' + c[0] + '</span>';
-      }).join('');
-    },
-
-    renderList: function () {
-      const el = this.el('civList');
-      if (!el || !this.sim) return;
-      const search = this.el('civSearch');
-      const filter = this.el('civFilter');
-      const res = this.sim.list({
-        query: search && search.value ? search.value : '',
-        filter: filter && filter.value ? filter.value : 'alive',
-        limit: 150
-      });
-      if (!res.total) {
-        el.innerHTML = '<div class="civempty">아직 국민이 없습니다. <b>+10명</b>으로 이주민을 받아 보세요.</div>';
-        return;
-      }
-      const rows = res.rows.map(function (r) {
-        return '<button class="civrow' + (r.alive ? '' : ' dead') + '" data-id="' + esc(r.id) + '">' +
-          '<b>' + esc(r.name) + '</b>' +
-          '<span>' + esc(r.id) + ' · ' + r.age + '세 · ' + esc(r.status) + ' · ' + esc(r.job) + '</span>' +
-          '</button>';
-      }).join('');
-      el.innerHTML = rows + (res.total > res.rows.length
-        ? '<div class="civempty">외 ' + (res.total - res.rows.length) + '명 (검색으로 좁혀 보세요)</div>' : '');
-    },
-
-    renderDetail: function () {
-      const el = this.el('civDetail');
-      if (!el) return;
-      if (!this.selected || !this.sim) { el.hidden = true; el.innerHTML = ''; return; }
-      const d = this.sim.detail(this.selected);
-      if (!d) { el.hidden = true; el.innerHTML = ''; return; }
-      const rel = (arr, empty) => arr.length
-        ? arr.map(function (p) {
-          return '<button class="civlink" data-id="' + esc(p.id) + '">' + esc(p.name) + (p.alive ? '' : ' †') + '</button>';
-        }).join('')
-        : '<span class="civnone">' + empty + '</span>';
-      const chron = d.chron.length
-        ? d.chron.map(function (e) { return '<li><b>' + e.year + '년</b> ' + esc(e.text) + '</li>'; }).join('')
-        : '<li class="civnone">기록 없음</li>';
-      el.hidden = false;
-      el.innerHTML =
-        '<div class="civdhead"><strong>' + esc(d.name) + '</strong><button data-close aria-label="닫기">✕</button></div>' +
-        '<div class="civdsub">' + esc(d.id) + ' · ' + esc(d.clan) + ' 가문 · ' + d.age + '세(' + esc(d.stage) + ')' +
-        (d.alive ? '' : ' · <b>사망 ' + d.deathYear + '년(' + esc(d.deathCause) + ')</b>') + '</div>' +
-        '<dl class="civdgrid">' +
-        '<dt>성별</dt><dd>' + esc(d.sex) + (d.disabled ? ' · 무성(장애)' : '') + '</dd>' +
-        '<dt>정체성</dt><dd>' + esc(d.gender) + ' / ' + esc(d.orient) + '</dd>' +
-        '<dt>IQ</dt><dd>' + d.iq + '</dd>' +
-        '<dt>건강</dt><dd>' + d.health + '</dd>' +
-        '<dt>신분</dt><dd>' + esc(d.status) + ' · ' + esc(d.subclass) + '</dd>' +
-        '<dt>직업</dt><dd>' + esc(d.job) + '</dd>' +
-        '<dt>자산</dt><dd>' + esc(d.wealth) + '</dd>' +
-        '<dt>거주</dt><dd>' + d.residenceYears + '년 · ' + (d.citizenship ? '시민권' : '시민권 없음') + ' · 세금 ' + d.taxYears + '년</dd>' +
-        '<dt>출신지</dt><dd>' + esc(d.origin) + '</dd>' +
-        '<dt>정치성향</dt><dd>' + esc(d.politics) + '</dd>' +
-        '<dt>부모</dt><dd>' + rel(d.parents, '기록 없음(이주민)') + '</dd>' +
-        '<dt>배우자</dt><dd>' + (d.spouse ? '<button class="civlink" data-id="' + esc(d.spouse.id) + '">' + esc(d.spouse.name) + (d.spouse.alive ? '' : ' †') + '</button> <span class="civnone">' + esc(d.spouse.status) + '</span>' : '<span class="civnone">' + (d.spouseStatus || '미혼') + '</span>') + '</dd>' +
-        '<dt>자녀</dt><dd>' + rel(d.children, '없음') + '</dd>' +
-        '</dl>' +
-        '<div class="civdlogtitle">연대기</div><ul class="civdlog">' + chron + '</ul>';
-    },
-
-    renderLog: function () {
-      const el = this.el('civLog');
-      if (!el || !this.sim) return;
-      const items = this.sim.log.slice(-6).reverse().map(function (e) {
-        const id = e.id ? ' data-id="' + esc(e.id) + '"' : '';
-        return '<button class="civlogrow" data-year="' + e.year + '"' + id + '><b>' + e.year + '년</b> ' + esc(e.text) + '</button>';
-      });
-      el.innerHTML = items.length ? items.join('') : '<div class="civempty">연대기가 여기에 쌓입니다.</div>';
-    }
   };
 
   /* ── 7. 내보내기 ─────────────────────────────────────────────── */
@@ -1194,6 +1452,11 @@
     acceptedBy: acceptedBy,
     fmtMoney: fmtMoney,
     SEX_WEIGHT: SEX_WEIGHT,
+    WALK: WALK,
+    ACTIVITY: ACTIVITY,
+    WALK_STATES: WALK_STATES,
+    stageOf: stageOf,
+    newWalker: newWalker,
     SEX_LABEL: SEX_LABEL, GENDER_LABEL: GENDER_LABEL, ORIENT_LABEL: ORIENT_LABEL, STATUS_LABEL: STATUS_LABEL,
     JOBS: JOBS, JOB_CODES: JOB_CODES, DISTRICTS: DISTRICTS, SURNAME_WEIGHT: SURNAME_WEIGHT,
     Sim: Sim
@@ -1201,7 +1464,6 @@
 
   global.CitizenSim = API;
   global.CitizenRenderer = CitizenRenderer;
-  global.CitizenUI = CitizenUI;
 
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : this);
