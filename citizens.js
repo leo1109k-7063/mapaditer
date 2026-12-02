@@ -1437,8 +1437,10 @@
       const wk = c.walk || {};
       const walking = wk.state === 'walk';
       const step = walking ? Math.sin((c.phase || 0) * 1.55) : 0;      // -1..1
-      const bob = walking ? (Math.abs(step) > 0.45 ? 1 : 0)
-        : (wk.state === 'rest' ? (Math.sin(((now || 0) / 780) + c.index) > 0.5 ? 1 : 0) : 0);
+      // 걸을 때 몸 전체를 위아래로 들썩이지 않는다(어깨가 과하게 움직여 보이던 원인).
+      // 쉬는 중의 숨쉬기만 1도트 남긴다.
+      const bob = (!walking && wk.state === 'rest')
+        ? (Math.sin(((now || 0) / 780) + c.index) > 0.5 ? 1 : 0) : 0;
       const x = Math.round(c.x), y = Math.round(c.y) - bob;
       const left = x - (W >> 1), top = y - H;
       const L = c.look, dir = c.dir || 'down';
@@ -1457,27 +1459,48 @@
         g.fillStyle = col;
         g.fillRect(left + a, top + py(y0), w, h);
       };
-      const sw = walking ? Math.round(step * 3) : 0;   // 다리·팔 흔들림(설계 도트)
-      const liftL = Math.max(0, -sw), liftR = Math.max(0, sw);   // 들린 발
+      // 걷기 흔들림은 작게(최대 2도트). 어깨(소매)는 고정하고 손만 1도트 흔든다.
+      const swing = walking ? Math.round(step * 2) : 0;        // -2..2 보폭·발 들림
+      const handOff = walking ? Math.round(step) : 0;          // -1..1 손 흔들림
+      const liftL = Math.max(0, -swing), liftR = Math.max(0, swing);   // 들린 발
+      const stride = swing;                                    // 옆모습 앞뒤 보폭
       // 1) 발밑 도트 그림자(발을 그리기 전에 깔아 둔다)
       r(2, 30, 22, 32, 'rgba(12,30,20,.28)');
-      // 2) 다리(바지) — 걸을 때 앞뒤로 번갈아 들리고, 3) 신발은 짙은 그늘
-      r(6, 24, 10, 30 - liftL, L.pants);
-      r(14, 24, 18, 30 - liftR, L.pants);
-      r(4, 30 - liftL, 10, 32 - liftL, 'rgba(0,0,0,.30)');
-      r(14, 30 - liftR, 20, 32 - liftR, 'rgba(0,0,0,.30)');
-      // 4) 몸통(셔츠)과 밑단 그늘
-      r(6, 16, 18, 26, L.shirt);
-      r(6, 24, 18, 26, 'rgba(0,0,0,.12)');
-      // 5) 팔(셔츠)·손(살색) — 다리와 반대로 흔든다(옆모습은 한쪽 팔만)
+      // 2) 다리(바지) — 3) 신발은 짙은 그늘
       if (side) {
-        r(12, 18 - sw, 18, 22 - sw, L.shirt);
-        r(12, 22 - sw, 18, 26 - sw, L.skin);
+        // 옆모습: 두 다리가 거의 겹친 채 앞뒤로만 벌어진다(옆으로 벌어지던 문제 해결).
+        // 먼 쪽 다리를 먼저 살짝 어둡게, 가까운 쪽 다리를 그 위에 그린다.
+        const sp = Math.abs(stride);                                   // 보폭(0..2)
+        const fX = stride >= 0 ? 9 - sp : 10 + sp;                     // 먼 다리
+        const nX = stride >= 0 ? 10 + sp : 9 - sp;                     // 가까운 다리
+        const fLift = stride > 0 ? 2 : 0, nLift = stride < 0 ? 2 : 0;   // 뒤로 간 발은 살짝 들린다
+        r(8, 24, 16, 26, L.pants);                                      // 골반은 한 덩어리
+        r(fX, 24, fX + 5, 30 - fLift, L.pants);
+        r(fX, 24, fX + 5, 30 - fLift, 'rgba(0,0,0,.22)');
+        r(fX - 1, 30 - fLift, fX + 4, 32 - fLift, 'rgba(0,0,0,.55)');
+        r(nX, 24, nX + 5, 30 - nLift, L.pants);
+        r(nX - 1, 30 - nLift, nX + 4, 32 - nLift, 'rgba(0,0,0,.55)');
       } else {
-        r(2, 18 + sw, 6, 22 + sw, L.shirt);
-        r(18, 18 - sw, 22, 22 - sw, L.shirt);
-        r(2, 22 + sw, 6, 26 + sw, L.skin);
-        r(18, 22 - sw, 22, 26 - sw, L.skin);
+        r(6, 24, 10, 30 - liftL, L.pants);
+        r(14, 24, 18, 30 - liftR, L.pants);
+        r(4, 30 - liftL, 10, 32 - liftL, 'rgba(0,0,0,.55)');
+        r(14, 30 - liftR, 20, 32 - liftR, 'rgba(0,0,0,.55)');
+      }
+      // 4) 몸통(셔츠)과 밑단 그늘 — 옆모습은 조금 좁게
+      r(side ? 7 : 6, 16, side ? 17 : 18, 26, L.shirt);
+      r(side ? 7 : 6, 24, side ? 17 : 18, 26, 'rgba(0,0,0,.12)');
+      // 5) 팔(셔츠)·손(살색) — 어깨는 제자리에 두고 손만 흔든다(옆모습은 한쪽 팔만)
+      if (side) {
+        r(13, 17, 17, 22, L.shirt);                           // 어깨 소매는 제자리
+        r(13, 17, 17, 22, 'rgba(0,0,0,.10)');                 // 소매 그늘
+        r(13 - handOff * 2, 22, 16 - handOff * 2, 25, L.skin);
+      } else {
+        r(2, 18, 6, 22, L.shirt);
+        r(18, 18, 22, 22, L.shirt);
+        r(2, 18, 6, 22, 'rgba(0,0,0,.08)');
+        r(18, 18, 22, 22, 'rgba(0,0,0,.08)');
+        r(2, 22 + handOff, 6, 25 + handOff, L.skin);
+        r(18, 22 - handOff, 22, 25 - handOff, L.skin);
       }
       // 6) 머리카락 — 유저 캐릭터와 같은 12×16 도트 구성(넓은 머리)
       r(6, 0, 18, 2, L.hair);          // 정수리

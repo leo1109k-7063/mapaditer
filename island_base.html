@@ -84,7 +84,7 @@ const AvatarRenderer={
   const s=CONFIG.SPRITE_SCALE,swim=p.swim,dir=p.dir,side=dir==='left'||dir==='right',back=dir==='up',moving=p.moving;
   const step=moving?Math.floor(p.phase)%4:0, swing=[0,1,0,-1][step];
   const z=p.jump>=0?Math.sin(Math.PI*p.jump/CONFIG.JUMP_TIME)*CONFIG.JUMP_HEIGHT:0;
-  const bob=swim?Math.round(Math.sin(p.phase*1.7)*.7):moving?Math.abs(swing):0;
+  const bob=swim?Math.round(Math.sin(p.phase*1.7)*.7):0;   // 걸을 때 몸 전체 들썩임 없음(어깨 흔들림 방지)
   g.save();g.translate(Math.round(p.x),Math.round(p.y));
   if(swim){g.strokeStyle='#c5faffb0';g.lineWidth=2;g.beginPath();g.ellipse(0,0,13+Math.sin(p.phase)*2,5,0,0,Math.PI*2);g.stroke();if(moving){g.fillStyle='#e8ffffc0';for(let i=0;i<3;i++){let off=(p.phase*3+i*5)%15;g.fillRect(Math.round((dir==='right'?-1:1)*off),4+i%2*3,3,2)}}}
   else{g.fillStyle=`rgba(16,38,23,${.25-z*.004})`;g.beginPath();g.ellipse(0,1,10-z*.12,4-z*.06,0,0,Math.PI*2);g.fill()}
@@ -93,12 +93,17 @@ const AvatarRenderer={
   if(swim){g.save();g.beginPath();g.rect(-2,-2,16,13);g.clip()}
   // legs: alternately step, running uses the same sprite with faster and larger stride.
   const stride=p.state==='run'?2:1, leg=swim?0:swing*stride;
-  if(!swim){r(3,12,6,2,a.pants);r(3,13,2,2+Math.min(0,-leg),a.pants);r(7,13,2,2+Math.min(0,leg),a.pants);r(2,15+Math.min(0,-leg),3,1,a.shoes);r(7,15+Math.min(0,leg),3,1,a.shoes)}
+  if(!swim&&!side){r(3,12,6,2,a.pants);r(3,13,2,2+Math.min(0,-leg),a.pants);r(7,13,2,2+Math.min(0,leg),a.pants);r(2,15+Math.min(0,-leg),3,1,a.shoes);r(7,15+Math.min(0,leg),3,1,a.shoes)}
+  else if(!swim){ // 옆모습: 골반은 한 덩어리, 두 발만 앞뒤로 벌어진다(옆으로 벌어지던 문제 해결)
+   const s=swing*(p.state==='run'?2:1),sp=Math.abs(s),fX=s>=0?4-sp:6+sp,nX=s>=0?6+sp:4-sp,fUp=s>0?1:0,nUp=s<0?1:0;
+   r(4,12,4,2,a.pants);
+   r(fX,13,2,2-fUp,a.pants);r(fX,13,2,2-fUp,'rgba(0,0,0,.25)');r(fX,15-fUp,2,1,a.shoes);
+   r(nX,13,2,2-nUp,a.pants);r(nX,15-nUp,2,1,a.shoes)}
   // shirt + arms; head overlays shoulders.
   r(side?4:3,8,side?5:6,5,a.shirt);r(side?4:3,12,side?5:6,1,a.shirtShade);
   if(swim){r(1,9+(swing===1?1:0),3,1,a.skin);r(8,9+(swing===-1?1:0),3,1,a.skin)}
-  else if(side){r(4,9+swing,2,3,a.shirtShade);r(4,11+swing,2,2,a.skin)}
-  else{r(1,9+swing,2,2,a.shirtShade);r(9,9-swing,2,2,a.shirtShade);r(1,11+swing,2,2,a.skin);r(9,11-swing,2,2,a.skin)}
+  else if(side){r(4,9,2,3,'rgba(0,0,0,.13)');r(4+swing,12,2,1,a.skin)}
+  else{r(1,9,2,2,a.shirtShade);r(9,9,2,2,a.shirtShade);r(1,11+Math.min(0,swing),2,2,a.skin);r(9,11+Math.min(0,-swing),2,2,a.skin)}
   // hair silhouette (12×9) and face.
   r(3,0,6,1,a.outline);r(1,1,10,1,a.hair);r(0,2,12,5,a.hair);r(1,7,10,1,a.hair);r(3,8,6,1,a.hair);r(2,1,6,1,a.hairLight);r(1,2,3,1,a.hairLight);
   if(back){r(2,3,8,5,a.hair);r(3,8,6,1,a.hairLight);r(5,9,2,1,a.skinShade)}
